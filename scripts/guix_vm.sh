@@ -42,6 +42,7 @@ source "$SCRIPT_DIR/guix_qemu_options.sh"
 GUIX="${GUIX:-guix}"
 GUIX_OS="${GUIX_OS:-$REPO_ROOT/guix/hurd64.scm}"
 GUIX_IMAGE_TYPE="${GUIX_IMAGE_TYPE:-hurd64-qcow2}"
+GUIX_HOST_SIGNING_KEY="${GUIX_HOST_SIGNING_KEY:-/etc/guix/signing-key.pub}"
 # Extra options for "guix system image", for example "--image-size=8G".
 GUIX_IMAGE_OPTS="${GUIX_IMAGE_OPTS:-}"
 SSH_KEY_DIR="${SSH_KEY_DIR:-$REPO_ROOT/img/keys}"
@@ -97,8 +98,17 @@ need() {
 require_goonix() {
     local version
     version="$("$GUIX" --version 2>/dev/null | head -n 1)"
-    [[ "${GUIX_ANY_VERSION:-0}" == 1 || "$version" == *goonix* ]] || \
-        die "$GUIX is not goonix ($version); run this inside nix develop"
+    if [[ "${GUIX_ANY_VERSION:-0}" == 1 || "$version" == *goonix* ]]; then
+        return 0
+    fi
+    # A flake reference needs the flake command, which only goonix has. A
+    # guix run from a goonix checkout (pre-inst-env) has it, but an
+    # upstream-style version string: accept it for a flake reference, not
+    # for a file.
+    if [[ "$GUIX_OS" == *#* ]] && "$GUIX" flake --help >/dev/null 2>&1; then
+        return 0
+    fi
+    die "$GUIX is not goonix ($version); run this inside nix develop"
 }
 
 # The process ID of the running QEMU, or nothing.
@@ -253,7 +263,28 @@ ensure_keys() {
 cmd_image() {
     need "$GUIX"; need "$QEMU_IMG"; need flock
     require_goonix
-    [[ -f "$GUIX_OS" ]] || die "system declaration not found: $GUIX_OS"
+    local flake_reference=
+    if [[ "$GUIX_OS" == *#* ]]; then
+        flake_reference=yes
+        "$GUIX" flake --help >/dev/null 2>&1 || \
+            die "$GUIX has no flake command, which a flake reference ($GUIX_OS) needs"
+        # guix resolves the path part of PATH#NAME against the working
+        # directory. Anchor a relative one to this repository so the gate
+        # builds this flake no matter where it was started from.
+        local flake_path="${GUIX_OS%%#*}" flake_name="${GUIX_OS#*#}"
+        if [[ "$flake_path" != /* ]]; then
+            local anchored="$REPO_ROOT/$flake_path"
+            [[ -d "$anchored" ]] || die "GUIX_OS flake path does not exist: $GUIX_OS (looked in $anchored)"
+            GUIX_OS="$(cd "$anchored" && pwd)#$flake_name"
+        fi
+    else
+        # A relative file declaration is anchored to this repository too, so
+        # both forms of GUIX_OS resolve the same way regardless of cwd.
+        if [[ "$GUIX_OS" != /* ]]; then
+            GUIX_OS="$REPO_ROOT/$GUIX_OS"
+        fi
+        [[ -f "$GUIX_OS" ]] || die "system declaration not found: $GUIX_OS"
+    fi
     ensure_keys
     [[ -z "$(qemu_pid)" ]] || die "the guest is running; stop it first (make guix-stop)"
     if [[ -e "$STATE_IMG" ]]; then
@@ -279,9 +310,22 @@ would be corrupt on top of a new one. Remove it first: make guix-reset-state"
     # guix prints the store file name of the image as the last line of its
     # standard output; the build log goes to standard error.
     # shellcheck disable=SC2086
-    store_image="$("$GUIX" system image --load-path="$REPO_ROOT/guix/modules" \
-        --image-type="$GUIX_IMAGE_TYPE" \
-        $GUIX_IMAGE_OPTS --root="$STORE_LINK" "$GUIX_OS" | tail -n 1)"
+    if [[ -n "$flake_reference" ]]; then
+        local -a flake_options=(
+            "--option=root-public-key=$(cat "$SSH_KEY_DIR/root_ed25519.pub")"
+            "--option=peon-public-key=$(cat "$SSH_KEY_DIR/peon_ed25519.pub")"
+        )
+        if [[ -f "$GUIX_HOST_SIGNING_KEY" ]]; then
+            flake_options+=("--option=host-signing-key=$(cat "$GUIX_HOST_SIGNING_KEY")")
+        fi
+        store_image="$("$GUIX" system image \
+            --image-type="$GUIX_IMAGE_TYPE" "${flake_options[@]}" \
+            $GUIX_IMAGE_OPTS --root="$STORE_LINK" "$GUIX_OS" | tail -n 1)"
+    else
+        store_image="$("$GUIX" system image --load-path="$REPO_ROOT/guix/modules" \
+            --image-type="$GUIX_IMAGE_TYPE" \
+            $GUIX_IMAGE_OPTS --root="$STORE_LINK" "$GUIX_OS" | tail -n 1)"
+    fi
     [[ -f "$store_image" ]] || die "guix did not produce an image (got: '$store_image')"
     echo "guix_vm: built $store_image"
     if [[ -f "$BASE_IMG" && "$store_image" == "$previous" ]]; then
