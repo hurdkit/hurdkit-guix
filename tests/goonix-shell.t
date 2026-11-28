@@ -64,7 +64,8 @@ resolved="$(sed -n 's/^PROFILE=//p' "$work/resolved")"
 
 # The commands that the make targets and scripts/ run on the host.
 commands=(make qemu-system-x86_64 qemu-img qemu-nbd ssh ssh-keygen scp flock
-          setsid partx e2fsck nbdfuse git gawk sed grep tar python3 tclsh socat)
+          setsid partx e2fsck nbdfuse git gawk sed grep tar python3 tclsh socat
+          convert)
 # No "--" and no package: that is how "guix shell" enters the flake's shell.
 check 'guix shell enters a profile' bash -c '
     guix="$1" out="$2"; shift 2

@@ -20,6 +20,7 @@
                  ((gnu packages base)
                   #:select (coreutils gnu-make grep sed tar))
                  ((gnu packages gawk) #:select (gawk))
+                 ((gnu packages imagemagick) #:select (imagemagick))
                  ((gnu packages linux) #:select (e2fsprogs util-linux))
                  ((gnu packages networking) #:select (socat))
                  ((gnu packages python) #:select (python-wrapper))
@@ -105,4 +106,4 @@
             (packages
              (list gnu-make qemu openssh util-linux e2fsprogs libnbd git gawk
                    sed grep tar coreutils python-wrapper python-pexpect
-                   tcl tcllib socat)))))))))
+                   tcl tcllib socat imagemagick)))))))))

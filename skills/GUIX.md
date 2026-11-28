@@ -123,8 +123,8 @@ flake reference when `$GUIX` has no `flake` command.
 `guix shell` in a checkout whose directory is listed in
 `~/.config/guix/shell-authorized-directories` enters `shells.default`. Its
 `guix` is the one that entered it, not the commit that `flake.lock` pins.
-It lacks `magick`, which `make linux-ref-screenshot` runs: goonix's
-ImageMagick does not have that command.
+Its ImageMagick has `convert` and no `magick`; `make linux-ref-screenshot`
+takes `convert` when there is no `magick`.
 
 `tests/goonix-flake.t` evaluates the images through the flake and compares
 them with the declarations; `tests/goonix-shell.t` enters the shell. Both

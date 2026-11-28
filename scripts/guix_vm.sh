@@ -518,7 +518,7 @@ cmd_screenshot() {
     [[ -n "$(qemu_pid)" ]] || die "the guest is not running"
     if [[ "$GUIX_GUEST_KIND" == linux ]]; then
         need scp
-        need magick
+        command -v magick >/dev/null 2>&1 || need convert
         bash "$SCRIPT_DIR/linux_screenshot.sh" "${1:-$GUIX_DIR/screen.ppm}"
     elif [[ "${GUIX_GPU:-none}" == none ]]; then
         cmd_qmp screenshot "${1:-$GUIX_DIR/screen.ppm}"
