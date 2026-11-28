@@ -25,11 +25,11 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1795830285,
-        "narHash": "sha256-YOYSTv3xDV4s+IeVfUe2rSHN51rZL5AtZqF5ZQ87VDQ=",
+        "lastModified": 1795895828,
+        "narHash": "sha256-VCttEJqvrUZto3aJn5PmBM+nc8jUHe2v/bBMrDEoQzw=",
         "owner": "hurdkit",
         "repo": "goonix",
-        "rev": "7067fbe162bfe7a99a9d137b0ef8ad77f3ce5b73",
+        "rev": "1b2b7386838ad51f30b89ed02ff3d63d6c3b04c0",
         "type": "github"
       },
       "original": {
