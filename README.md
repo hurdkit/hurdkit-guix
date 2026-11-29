@@ -29,6 +29,10 @@ make guix-ssh                # a root shell in it
 make guix-stop
 ```
 
+With goonix as the host's `guix`, `guix shell` in the checkout enters the
+host tools of `flake.scm` instead, and `make GUIX_OS=.#hurd64 guix-image`
+builds the guest through that flake (the guide, "The goonix flake").
+
 `make help` lists the targets. [skills/GUIX.md](skills/GUIX.md) is the
 guide: the host's Guix daemon, the image build, the guests and their
 gates, and the pitfalls. The host's daemon has to be goonix too; the guide
@@ -47,6 +51,7 @@ section of the guide says how they are built and checked.
 
 ```
 flake.nix, flake.lock   # development shell with goonix at a pinned commit
+flake.scm, guix.lock    # the guests and the host tools as a goonix flake
 .github/workflows/      # the release images and the tests on GitHub
 Makefile                # the make targets
 guix/                   # system declarations, package modules, patches
