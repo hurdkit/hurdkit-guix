@@ -9,11 +9,15 @@ Use this skill for work on the Guix guest (`guix/`, `Makefile`,
 
 - `flake.nix` and `flake.lock`: the development shell, with goonix (our
   fork of GNU Guix) at a pinned commit.
+- `flake.scm` and `guix.lock`: the guests and the host tools as a goonix
+  flake (see "The goonix flake"); `guix.lock` is Guix's lock, `flake.lock`
+  Nix's.
 - `guix/hurd64.scm`: the system declaration of the guest, which is
   `guix/hurd64-base.scm` with key-based SSH.
 - `guix/hurd64-release.scm`, `guix/hurd64-hurdkit-release.scm`: the
   released images (see "Release images").
-- `guix/goonix.scm`: goonix as the guest's own Guix (same commit as the lock).
+- `guix/goonix.scm`: goonix as the guest's own Guix (same commit as
+  `flake.lock`).
 - `Makefile`: the make targets of the guests.
 - `scripts/guix_vm.sh`: builds, boots and manages the guest.
 - `scripts/guix_release.sh`, `scripts/ci_runner.sh`,
@@ -81,6 +85,53 @@ ssh -i img/keys/root_ed25519 -p 2223 root@127.0.0.1 guix --version
 ```
 
 The guest's `guix --version` prints the same goonix line as on the host.
+
+### The goonix flake
+
+`flake.scm` gives the guests to goonix's `flake` command and to the
+commands that take `DIRECTORY#NAME` (`guix flake show` lists them):
+`images` for `hurd64`, `hurd64-hurdkit`, `hurd64-drivers`,
+`hurd64-platform` and `hurd64-wayland`, `linux-reference` among the
+`systems`, and `shells.default`, the host tools of `flake.nix`. The Hurd
+guests are no `systems`: an operating system does not name its target, so
+`guix flake show` and `guix flake check` would build a Hurd system for the
+host; an image names its target. The flake has no inputs: the `guix` that
+runs the command evaluates it, in a container that sees the tracked files
+only.
+
+The flake does not see `img/keys/`: its options give the public keys,
+`root-public-key` and `peon-public-key`, and `host-signing-key` for the
+host's public signing key, which the Hurd guests trust. An option comes
+from `--option=NAME=VALUE` or from `flake.local.scm`, which is not tracked
+(`guix secrets` writes it). A system or image without the two account
+keys fails with an error that names the option; the shell needs none.
+
+```sh
+make GUIX_OS=.#hurd64 guix-image
+guix flake show --option=root-public-key="$(cat img/keys/root_ed25519.pub)" \
+    --option=peon-public-key="$(cat img/keys/peon_ed25519.pub)"
+```
+
+For a flake reference, `guix_vm.sh image` passes the contents of
+`img/keys/*.pub` as those options, and `/etc/guix/signing-key.pub` when it
+exists; they take precedence over `flake.local.scm`, and no private key is
+passed. `GUIX_OS` keeps a flake reference through `make` and through the
+stage and driver gates, and a relative one (`.#hurd64`), like a relative
+file declaration, is anchored to this repository. `guix_vm.sh` refuses a
+flake reference when `$GUIX` has no `flake` command.
+
+`guix shell` in a checkout whose directory is listed in
+`~/.config/guix/shell-authorized-directories` enters `shells.default`. Its
+`guix` is the one that entered it, not the commit that `flake.lock` pins.
+Its ImageMagick has `convert` and no `magick`; `make linux-ref-screenshot`
+takes `convert` when there is no `magick`.
+
+`tests/goonix-flake.t` evaluates the images through the flake and compares
+them with the declarations; `tests/goonix-shell.t` enters the shell. Both
+skip with a `guix` that has no `flake` command, and under GitHub Actions:
+the flake evaluator's container on a runner and the time limit of the
+`guix-test` check are untested, and running them in CI is a step of its
+own.
 
 ### Host daemon
 

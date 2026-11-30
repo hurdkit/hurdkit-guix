@@ -44,5 +44,7 @@ ssh -i "$SSH_KEY_DIR/peon_ed25519" "${ssh_args[@]}" \
 rm -f "$output"
 scp -q -i "$SSH_KEY_DIR/peon_ed25519" "${ssh_args[@]}" \
     -P "$GUIX_SSH_PORT" "peon@$SSH_HOST:$guest_png" "$GUIX_DIR/screen.png"
-magick "$GUIX_DIR/screen.png" -alpha off "$output"
+# ImageMagick 7 is magick; ImageMagick 6, the one goonix has, is convert.
+if command -v magick >/dev/null 2>&1; then convert=magick; else convert=convert; fi
+"$convert" "$GUIX_DIR/screen.png" -alpha off "$output"
 printf '%s\n' "$output"
