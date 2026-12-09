@@ -1,0 +1,27 @@
+# Debian hurd-amd64 port patches for GHC 9.10, carried with their origin.
+# Source: Debian package ghc 9.10.3-3+hurd.1 (Samuel Thibault et al.),
+# fetched from ftp.ports.debian.org; see below for each patch.
+# Licensed GPL-3.0-or-later, like GHC itself.
+# linklm: move libmLinkOpts after extra_ld_inputs in the dynamic
+# linker (GHC/Linker/Dynamic.hs); Hurd ld needs -lm late.
+#
+Index: ghc-9.10.3/compiler/GHC/Linker/Dynamic.hs
+===================================================================
+--- ghc-9.10.3.orig/compiler/GHC/Linker/Dynamic.hs
++++ ghc-9.10.3/compiler/GHC/Linker/Dynamic.hs
+@@ -223,7 +223,6 @@ linkDynLib logger tmpfs dflags0 unit_env
+ 
+             runLink logger tmpfs linker_config (
+                     map Option verbFlags
+-                 ++ libmLinkOpts platform
+                  ++ [ Option "-o"
+                     , FileOption "" output_fn
+                     ]
+@@ -234,6 +233,7 @@ linkDynLib logger tmpfs dflags0 unit_env
+                     -- Solaris 10 doesn't support the latter:
+                  ++ [ Option ("-Wl,-h," ++ takeFileName output_fn) ]
+                  ++ extra_ld_inputs
++                 ++ libmLinkOpts platform
+                  ++ map Option lib_path_opts
+                  ++ map Option pkg_lib_path_opts
+                  ++ map Option pkg_link_opts
