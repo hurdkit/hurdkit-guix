@@ -173,7 +173,7 @@ by a 9P2000.L server, such as QEMU's virtio-9p device.")
 ;; the hash here, then adapt guix_virtio_test.sh to what they expect.
 ;; (hurdkit packages tests) builds Hurdkit's test programs from the same
 ;; checkout.
-(define %matrices-commit "de26751511f571f9029c5777a51729190a5d32c7")
+(define %matrices-commit "efc9d775a0b463ac0ebb8eb3019ef16875d75a68")
 
 (define-public hurdkit-virtio-matrices
   (package
@@ -187,7 +187,7 @@ by a 9P2000.L server, such as QEMU's virtio-9p device.")
              (commit %matrices-commit)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0j6vw9hy2gff4wf0w4cwrwy0g6bn3jbrg68i4glsk2zs9qrrlqwj"))))
+        (base32 "0zdkj8sqz4msdpi3b690k1splddm2jn4ka9f4p77fwmmlmn87zic"))))
     (build-system copy-build-system)
     (arguments
      (list #:install-plan
