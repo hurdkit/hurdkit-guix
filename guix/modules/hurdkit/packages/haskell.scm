@@ -39,15 +39,6 @@
         (local-file (hurdkit-patch "ghc-hurd-gnu.patch"))
         (local-file (hurdkit-patch "ghc-linklm.patch"))))
 
-;; The target libraries the cross GHC links into Hurd programs, as Hurd
-;; builds obtained with %current-target-system (the virtio.scm precedent,
-;; used the other way round).  These are store paths for gexp splicing,
-;; not inputs of this native package.
-(define %hurd-gmp
-  (with-parameters ((%current-target-system %hurd-triplet)) gmp))
-(define %hurd-libffi
-  (with-parameters ((%current-target-system %hurd-triplet)) libffi))
-
 ;; The cross toolchain for the target, from goonix's cross-base: programs
 ;; named x86_64-pc-gnu-gcc, -ld, -ar, -nm, ... on PATH in the build.
 (define %hurd-cross-binutils (cross-binutils %hurd-triplet))
@@ -78,34 +69,23 @@
      (substitute-keyword-arguments (package-arguments ghc-9.10)
        ;; Configure as a cross compiler: --target only, no --host (gnu-
        ;; build-system adds --host itself only under a Guix --target,
-       ;; which this package must not use).  The GMP and libffi flags
-       ;; point at the HURD builds: those are the libraries the stage-1
-       ;; compiler links into Hurd programs.  ncurses stays the host
-       ;; build (the stage-1 compiler's own host library, as in
-       ;; ghc-9.10) -- do not swap it for a Hurd build.
-       ;; Bignum backend: GMP (the default), not native.  The Hurd gmp
-       ;; above evaluates as a derivation; if its build fails, the
-       ;; native backend (hadrian transformer native_bignum) removes
-       ;; this input entirely and is the fallback.  The daemon does no
+       ;; which this package must not use).  The --with-gmp-* and
+       ;; --with-ffi-* flags are NOT rewritten: they name the libraries
+       ;; the stage-1 compiler itself links on the HOST (Linux gmp /
+       ;; libffi, as inherited from ghc-9.10).  Pointing them at Hurd
+       ;; builds was tried first (cross2): configure's ghc-toolchain
+       ;; test link then mixes Hurd gmp/glibc into a host program and
+       ;; ld fails (libc.so.6 vs libc.so.0.3 conflict, missing
+       ;; pthread_detach@@GLIBC_2.34).  The libraries target programs
+       ;; link against come from the cross toolchain, not from these
+       ;; configure flags.
+       ;; Bignum backend: GMP (the default), not native.  If the host
+       ;; GMP path fails for another reason, the native backend
+       ;; (hadrian transformer native_bignum) removes this input
+       ;; entirely and is the fallback.  The daemon does no
        ;; bignum-heavy work, so this is about build risk, not speed.
        ((#:configure-flags flags)
-        #~(cons* (string-append "--target=" #$%hurd-triplet)
-                 (map (lambda (flag)
-                        (cond
-                         ((string-prefix? "--with-gmp-libraries=" flag)
-                          (string-append "--with-gmp-libraries="
-                                         #+(file-append %hurd-gmp "/lib")))
-                         ((string-prefix? "--with-gmp-includes=" flag)
-                          (string-append "--with-gmp-includes="
-                                         #+(file-append %hurd-gmp "/include")))
-                         ((string-prefix? "--with-ffi-libraries=" flag)
-                          (string-append "--with-ffi-libraries="
-                                         #+(file-append %hurd-libffi "/lib")))
-                         ((string-prefix? "--with-ffi-includes=" flag)
-                          (string-append "--with-ffi-includes="
-                                         #+(file-append %hurd-libffi "/include")))
-                         (else flag)))
-                      #$flags)))
+        #~(cons (string-append "--target=" #$%hurd-triplet) #$flags))
        ;; Programs: this is a native build, so no #:native-inputs is
        ;; passed to the phases and `inputs` holds native inputs too
        ;; (guix/build-system/gnu.scm lower: build-inputs = native-inputs
