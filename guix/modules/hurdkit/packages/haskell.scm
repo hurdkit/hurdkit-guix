@@ -378,7 +378,32 @@
             ;; host under a cross build.
             (replace 'check
               (lambda* (#:key #:allow-other-keys)
-                (format #t "test suite not run (cross compiler)~%")))))))
+                (format #t "test suite not run (cross compiler)~%")))
+            ;; Install: do NOT use hadrian's "install" rule.  It runs
+            ;; the bindist's configure with only --prefix, so host and
+            ;; target both default to the build machine and configure
+            ;; then tries to RUN the cross-compiled conftest ("cannot
+            ;; run C compiled programs").  Following nixpkgs' cross
+            ;; GHC: run binary-dist-dir (the build phase), then run
+            ;; the bindist configure ourselves with --host and
+            ;; --target naming the Hurd triplet (the cross toolchain
+            ;; is already in CC/CXX/LD/... from set-target-programs,
+            ;; and CROSS_* from scrub-search-paths), then make
+            ;; install.  The inherited remove-unnecessary-references
+            ;; phase after install still applies.
+            (replace 'install
+              (lambda* (#:key outputs #:allow-other-keys)
+                (define bindist
+                  (string-append "_build/bindist/ghc-9.10.2-"
+                                 #$%hurd-triplet))
+                (with-directory-excursion bindist
+                  (invoke "sh" "configure"
+                          (string-append "--prefix="
+                                         (assoc-ref outputs "out"))
+                          (string-append "--host=" #$%hurd-triplet)
+                          (string-append "--target="
+                                         #$%hurd-triplet))
+                  (invoke "make" "install"))))))))
     ;; Host libraries of the stage-1 compiler itself (native, as in
     ;; ghc-9.10): bash-minimal, gmp, ncurses, libffi.  The Hurd builds
     ;; above are NOT inputs: they are reached only through gexp
