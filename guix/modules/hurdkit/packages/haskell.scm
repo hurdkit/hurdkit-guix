@@ -304,15 +304,27 @@
             ;; CrossCompiling, copies stage0 programs into stage1/bin
             ;; and installs no iserv/docs (Rules/BinaryDist.hs).  The
             ;; inherited install phase then runs hadrian install,
-            ;; which installs that bindist.  The quick-cross flavour
-            ;; keeps dynamic GHC programs off and threaded RTS ways on
+            ;; which installs that bindist.  Threaded RTS ways stay on
             ;; for the target; hpc/haddock/iserv/runGhc are excluded
             ;; from stage1Packages when cross-compiling.
+            ;;
+            ;; Flavour: "quick" + no_dynamic_ghc, NOT "quick-cross".
+            ;; QuickCross.hs adds -fllvm for not-stage0 libraries and
+            ;; for stage1 ghc itself; with no LLVM in the inputs the
+            ;; stage1 compiler panics ("Failed to lookup LLVM data
+            ;; layout, Target: x86_64-unknown-gnu") on the first
+            ;; library.  The native code generator supports x86_64
+            ;; whatever the OS, and it is the backend Debian's
+            ;; hurd-amd64 ghc uses, so quick (the same settings
+            ;; without -fllvm) plus no_dynamic_ghc (quick-cross's
+            ;; dynamicGhcPrograms = False) is the right combination.
+            ;; No LLVM input is added to work around this.
             (replace 'build
               (lambda* (#:key (parallel-build? #f) (make-flags '())
                        #:allow-other-keys)
                 (apply invoke "_build/bin/hadrian"
-                       `("--flavour=quick-cross"
+                       `("--flavour=quick"
+                         "--flavour-args=no_dynamic_ghc"
                          ,@(if parallel-build?
                              (list (string-append
                                     "-j" (number->string
