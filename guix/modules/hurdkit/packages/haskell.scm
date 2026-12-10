@@ -458,7 +458,33 @@
                                        (tool prog)
                                        (string (integer->char 34))))))
                    (append (find-files out "^settings$")
-                           (find-files out "\\.target$")))
+                           (find-files out "\\.target$"))))))
+            ;; Replace the inherited remove-unnecessary-references
+            ;; phase except its settings basenaming (see the
+            ;; settings check below).
+            (replace 'remove-unnecessary-references
+              (lambda* (#:key outputs #:allow-other-keys)
+                (let ((doc (assoc-ref outputs "doc"))
+                      (out (assoc-ref outputs "out")))
+                  (with-fluids ((%default-port-encoding #f))
+                    (for-each (lambda (config-file)
+                                (substitute* config-file
+                                  (("^haddock-html: .*") "\n")
+                                  (((format #f "^haddock-interfaces: ~a" doc))
+                                   (string-append "haddock-interfaces: " out))))
+                              (find-files (string-append out "/lib") ".conf")))
+                  (for-each (lambda (haddock-file)
+                              (let* ((subdir (string-drop haddock-file (string-length doc)))
+                                     (new    (string-append out subdir)))
+                                (mkdir-p (dirname new))
+                                (rename-file haddock-file new)))
+                            (find-files doc "\\.haddock$")))))
+            ;; The settings check, as the last word: it runs after
+            ;; strip, on the files as they will be stored, so no
+            ;; later phase can undo what it verified.
+            (add-after 'strip 'check-settings-tools
+              (lambda* (#:key outputs #:allow-other-keys)
+                (let ((out (assoc-ref outputs "out")))
                   ;; The check: the eight target-toolchain command
                   ;; entries in the settings file must each be
                   ;; present and name an absolute path to an existing
