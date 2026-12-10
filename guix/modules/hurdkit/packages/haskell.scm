@@ -10,8 +10,7 @@
 ;;; (gnu packages cross-base)) is a native input, on PATH under the
 ;;; triplet prefix where hadrian's ghc-toolchain looks for it.
 ;;;
-;;; DRAFT (stage HS-9): evaluates, not yet built.  See
-;;; tmp-plans/hurd-haskell/NOTES.md for the open questions.
+;;; WORK IN PROGRESS: evaluates, not yet built.
 (define-module (hurdkit packages haskell)
   #:use-module (gnu packages)
   #:use-module (gnu packages bash)
@@ -220,10 +219,9 @@
                                                "/include"))))
                 (define (dedupe ls)
                   ;; Plain Guile recursion, not SRFI-1 fold-right:
-                  ;; the phases compile in the builder's own module
-                  ;; environment, where srfi-1 is NOT imported just
-                  ;; because #:modules lists it ("Unbound variable:
-                  ;; fold-right" at phase compile time).
+                  ;; ghc-9.10 keeps gnu-build-system's default
+                  ;; #:modules ((guix build gnu-build-system)
+                  ;; (guix build utils)), without (srfi srfi-1).
                   (let loop ((xs ls) (seen '()) (out '()))
                     (cond
                      ((null? xs) (reverse out))

@@ -1,5 +1,5 @@
-# hurdkit-guix patch for GHC 9.10 (stage HS-9): teach the in-tree
-# config.sub the Hurd OS name.
+# hurdkit-guix patch for GHC 9.10: teach the in-tree config.sub
+# the Hurd OS name.
 #
 # Hadrian derives the RTS configure host string from the target
 # triplet by encoding arch and OS ("x86_64-hurd" for
@@ -12,7 +12,9 @@
 #
 # Canonicalize an arch-hurd pair to arch-pc-gnu, the same
 # canonical form config.sub already produces for arch-gnu.
-# Licensed GPL-3.0-or-later, like GHC itself.
+# config.sub is GPL-3.0-or-later with the Autoconf exception;
+# this patch follows config.sub's license.  (GHC itself is
+# BSD-3-Clause.)
 #
 --- a/config.sub
 +++ b/config.sub
