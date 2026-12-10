@@ -459,13 +459,16 @@
                                        (string (integer->char 34))))))
                    (append (find-files out "^settings$")
                            (find-files out "\\.target$")))
-                  ;; The check: every "... command" entry in the
-                  ;; settings file must be an absolute path to an
-                  ;; existing file.  This fails the phase if the
-                  ;; installed compiler would need its tools on PATH.
-                  ;; Plain Guile only (no regex/read-line modules in
-                  ;; the builder's default imports): split the file
-                  ;; into lines and pull the first quoted span out.
+                  ;; The check: the eight target-toolchain command
+                  ;; entries in the settings file must each be
+                  ;; present and name an absolute path to an existing
+                  ;; file.  This fails the phase if the installed
+                  ;; compiler would need its tools on PATH.  Plain
+                  ;; Guile only (no regex/read-line modules in the
+                  ;; builder's default imports): split the file into
+                  ;; lines, take each entry's VALUE (the last quoted
+                  ;; span on the line - the first quoted span is the
+                  ;; entry's name).
                   (define (file-lines path)
                     (call-with-input-file path
                       (lambda (p)
@@ -483,25 +486,94 @@
                                                (reverse chars))
                                               lines)))
                              (else (loop (cons c chars) lines))))))))
-                  (define (check-settings-line file line)
-                    (when (string-contains line " command")
-                      (format #t "SETTINGS ~a~%" line)
-                      (let* ((q1 (string-index line (integer->char 34)))
-                             (q2 (and q1 (string-index-right
-                                          line (integer->char 34)))))
-                        (when (and q1 q2 (> q2 q1))
-                          (let ((tool-path (substring line (+ q1 1) q2)))
-                            (unless (and (string-prefix? "/" tool-path)
-                                         (file-exists? tool-path))
-                              (error "settings tool is not an absolute existing path: ~a in ~a"
-                                     tool-path file)))))))
-                  (for-each
-                   (lambda (file)
-                     (format #t "SETTINGS-FILE ~a~%" file)
-                     (for-each (lambda (line)
-                                 (check-settings-line file line))
-                               (file-lines file)))
-                   (find-files out "^settings$")))))))))
+                  (define (find-line pred lines)
+                    ;; find(3) is SRFI-1, not in the builder's
+                    ;; default imports: plain recursion.
+                    (cond
+                     ((null? lines) #f)
+                     ((pred (car lines)) (car lines))
+                     (else (find-line pred (cdr lines)))))
+                  (define (settings-value line)
+                    ;; The last quoted span on the line: its closing
+                    ;; quote is the last quote; its opening quote is
+                    ;; the previous quote before it.
+                    (let ((q-end (string-index-right
+                                  line (integer->char 34))))
+                      (and q-end
+                           (let ((q-start (string-index-right
+                                           (substring line 0 q-end)
+                                           (integer->char 34))))
+                             (and q-start
+                                  (substring line (+ q-start 1)
+                                             q-end))))))
+                  ;; The entries checked by name.  Every other
+                  ;; "... command" entry in a 9.10 settings file is
+                  ;; an explicit exception, for one of these reasons:
+                  ;;   JavaScript CPP command "" - JS backend only,
+                  ;;     unused here;
+                  ;;   otool / install_name_tool commands - Darwin only;
+                  ;;   windres command "/bin/false" - Windows only,
+                  ;;     and /bin/false does not exist in the build
+                  ;;     chroot;
+                  ;;   LLVM llc/opt/as commands - only used with -fllvm,
+                  ;;     which this build does not use;
+                  ;;   unlit command - checked separately below
+                  ;;     ($topdir-relative, see the unlit check).
+                  (define required-commands
+                    '("C compiler command"
+                      "C++ compiler command"
+                      "CPP command"
+                      "Haskell CPP command"
+                      "C-- CPP command"
+                      "Merge objects command"
+                      "ar command"
+                      "ranlib command"))
+                  (define (check-settings file)
+                    (format #t "SETTINGS-FILE ~a~%" file)
+                    (let ((lines (file-lines file))
+                          (topdir (dirname file)))
+                      (for-each
+                       (lambda (name)
+                         (let* ((entry (find-line (lambda (line)
+                                                 (string-contains line
+                                                                  (string-append (string (integer->char 34))
+                                                                                 name
+                                                                                 (string (integer->char 34)))))
+                                               lines))
+                                (value (and entry (settings-value entry))))
+                           (format #t "SETTINGS ~a = ~a~%" name value)
+                           (unless (and value
+                                        (string-prefix? "/" value)
+                                        (file-exists? value))
+                             (error "settings entry ~a is not an absolute existing path: ~s in ~a"
+                                    name value file))))
+                       required-commands)
+                      ;; unlit: "$topdir/../bin/<triplet>-unlit" with
+                      ;; $topdir = the settings file's directory
+                      ;; (lib/<triplet>-ghc-<version>/lib), so check
+                      ;; that relative path resolves to a real file.
+                      (let* ((entry (find-line (lambda (line)
+                                            (string-contains
+                                             line "\"unlit command\""))
+                                          lines))
+                             (value (and entry (settings-value entry)))
+                             (resolved
+                              (and value
+                                   (string-prefix? "$topdir/" value)
+                                   (string-append
+                                    topdir)
+                                   (string-append
+                                    topdir "/../bin/"
+                                    (substring value
+                                               (string-length
+                                                "$topdir/../bin/"))))))
+                        (format #t "SETTINGS unlit command = ~a (~a)~%"
+                                value resolved)
+                        (unless (and resolved (file-exists? resolved))
+                          (error "settings unlit does not resolve: ~s in ~a"
+                                 value file)))))
+                  (for-each check-settings
+                            (find-files out "^settings$")))))))))
 
     ;; Host libraries of the stage-1 compiler itself (native, as in
     ;; ghc-9.10): bash-minimal, gmp, ncurses, libffi.  The Hurd builds
