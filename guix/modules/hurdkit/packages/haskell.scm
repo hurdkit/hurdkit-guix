@@ -121,11 +121,27 @@
                         (string-append "--with-curses-libraries="
                                        #+(file-append %hurd-ncurses
                                                       "/lib")))
+                  ;; Drop the INHERITED --with-gmp-*, --with-ffi-* and
+                  ;; --with-curses-* flags entirely (cross5: merely
+                  ;; prepending mine left the host pairs in force -
+                  ;; autoconf takes the last occurrence - and
+                  ;; configure tested the host libffi with the cross
+                  ;; compiler).  Mine are the only ones that remain.
                   (filter (lambda (flag)
                             (not (or (string-prefix?
                                       "--with-gmp-libraries=" flag)
                                      (string-prefix?
-                                      "--with-gmp-includes=" flag))))
+                                      "--with-gmp-includes=" flag)
+                                     (string-prefix?
+                                      "--with-ffi-libraries=" flag)
+                                     (string-prefix?
+                                      "--with-ffi-includes=" flag)
+                                     (string-prefix?
+                                      "--with-curses-libraries=" flag)
+                                     (string-prefix?
+                                      "--with-curses-includes=" flag)
+                                     (string=? "--with-system-libffi"
+                                               flag))))
                           #$flags)))
        ;; Programs: this is a native build, so no #:native-inputs is
        ;; passed to the phases and `inputs` holds native inputs too
