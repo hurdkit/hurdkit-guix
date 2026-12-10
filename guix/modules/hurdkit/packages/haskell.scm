@@ -94,14 +94,17 @@
      (substitute-keyword-arguments (package-arguments ghc-9.10)
        ;; Configure as a cross compiler: --target only, no --host (gnu-
        ;; build-system adds --host itself only under a Guix --target,
-       ;; which this package must not use).  Following nixpkgs' cross
-       ;; GHC: --with-ffi-* and --with-curses-* name the TARGET (Hurd)
-       ;; builds; --with-gmp-* is dropped entirely when cross (the
-       ;; target ghc-bignum finds Hurd gmp through the cross gcc's
-       ;; CROSS_LIBRARY_PATH, set in the phases; configure's own
-       ;; ghc-toolchain test is a host program and must not see Hurd
-       ;; gmp at all).  Naming host gmp/ffi here would be wrong for
-       ;; a cross GHC: rts/ghc-bignum/base are target libraries.
+       ;; which this package must not use).  The --with-ffi-*,
+       ;; --with-curses-* and --with-gmp-* flags name the TARGET
+       ;; (Hurd) builds, so the installed compiler's own package confs
+       ;; carry the target library dirs and consumers need nothing in
+       ;; their environment.  Naming host libraries here would be
+       ;; wrong for a cross GHC: rts/ghc-bignum/base are target
+       ;; libraries.  The gmp flags are safe for configure's host-side
+       ;; ghc-toolchain test: m4/fp_gmp.m4 only records them
+       ;; (AC_SUBST into hadrian cfg/system.config for ghc-bignum's
+       ;; target configure) and configure.ac runs no gmp link test
+       ;; (FP_GMP at configure.ac:330 is the only consumption).
        ;; Bignum backend: GMP (the default), not native.  Note the
        ;; direction of the classic failure here: a Linux libgmp
        ;; needing libc.so.6 pulled INTO a link that already had
@@ -122,6 +125,12 @@
                                                       "/include"))
                         (string-append "--with-curses-libraries="
                                        #+(file-append %hurd-ncurses
+                                                      "/lib"))
+                        (string-append "--with-gmp-includes="
+                                       #+(file-append %hurd-gmp
+                                                      "/include"))
+                        (string-append "--with-gmp-libraries="
+                                       #+(file-append %hurd-gmp
                                                       "/lib")))
                   ;; Drop the INHERITED --with-gmp-*, --with-ffi-* and
                   ;; --with-curses-* flags entirely: merely prepending
@@ -598,8 +607,119 @@
                         (unless (and resolved (file-exists? resolved))
                           (error "settings unlit does not resolve: ~s in ~a"
                                  value file)))))
+                  ;; Target library dirs in the installed package
+                  ;; confs.  ghc-bignum's conf must name a directory
+                  ;; holding the target libgmp (extra-libraries: gmp
+                  ;; links against it; an empty library-dirs is the
+                  ;; "cannot find -lgmp" failure consumers hit).  rts's
+                  ;; conf gets the same check for libffi, but only
+                  ;; when its extra-libraries names ffi (the cross
+                  ;; rts conf does not).  Both confs live beside the
+                  ;; settings file in package.conf.d/; ${pkgroot}
+                  ;; resolves to that directory's parent.
+                  (define (split-space s)
+                    ;; Split on spaces/tabs, dropping empties.  Plain
+                    ;; Guile: string-split/string-join are not in the
+                    ;; builder's default imports.
+                    (define (go i acc cur)
+                      (cond
+                       ((>= i (string-length s))
+                        (let ((acc2 (if (null? cur)
+                                        acc
+                                        (cons (list->string
+                                               (reverse cur))
+                                              acc))))
+                          (reverse acc2)))
+                       ((or (char=? (string-ref s i) #\space)
+                            (char=? (string-ref s i) #\tab))
+                        (go (+ i 1)
+                            (if (null? cur)
+                                acc
+                                (cons (list->string (reverse cur))
+                                      acc))
+                            '()))
+                       (else (go (+ i 1) acc
+                                 (cons (string-ref s i) cur)))))
+                    (go 0 '() '()))
+                  (define (list-any? pred ls)
+                    (cond ((null? ls) #f)
+                          ((pred (car ls)) #t)
+                          (else (list-any? pred (cdr ls)))))
+                  (define (conf-value lines key)
+                    ;; Tokens of a conf field "key: v1 v2 ..." which
+                    ;; may wrap onto indented continuation lines.
+                    (define (cont ls)
+                      (cond
+                       ((null? ls) '())
+                       ((and (> (string-length (car ls)) 0)
+                             (char=? (string-ref (car ls) 0)
+                                     #\space))
+                        (append (split-space (car ls))
+                                (cont (cdr ls))))
+                       (else '())))
+                    (define (go ls)
+                      (cond
+                       ((null? ls) '())
+                       ((string-prefix? (string-append key ":")
+                                        (car ls))
+                        (append (split-space
+                                 (substring (car ls)
+                                            (+ (string-length key) 1)))
+                                (cont (cdr ls))))
+                       (else (go (cdr ls)))))
+                    (go lines))
+                  (define (check-libdir conf-file
+                                        package library extra-name)
+                    ;; The dir check applies only when the conf's
+                    ;; extra-libraries actually names the library:
+                    ;; the cross rts conf has no ffi entry at all
+                    ;; (settings "Use LibFFI" is NO), and demanding a
+                    ;; libffi dir there would fail a correct build.
+                    ;; ghc-bignum names gmp, so its library-dirs must
+                    ;; hold libgmp - the empty-dirs failure consumers
+                    ;; hit as "cannot find -lgmp".
+                    (let* ((dir (dirname conf-file))
+                          (lines (file-lines conf-file))
+                          (extras (conf-value lines "extra-libraries"))
+                          (dirs (conf-value lines "library-dirs"))
+                          (resolved
+                           (map (lambda (d)
+                                  (if (string-prefix? "${pkgroot}"
+                                                      d)
+                                      (string-append
+                                       (dirname dir)
+                                       (substring d
+                                                  (string-length
+                                                   "${pkgroot}")))
+                                      d))
+                                dirs)))
+                      (format #t "CONFD ~a extra-libraries = ~s library-dirs = ~s~%"
+                              package extras resolved)
+                      (when (list-any? (lambda (e)
+                                         (string-ci=? e extra-name))
+                                       extras)
+                        (unless (and (pair? resolved)
+                                     (list-any? (lambda (d)
+                                                  (and (file-exists? d)
+                                                       (pair?
+                                                        (find-files d
+                                                                    (string-append
+                                                                     "^"
+                                                                     library)))))
+                                                resolved))
+                          (error "~a conf library-dirs names no existing dir holding ~a: ~s in ~a"
+                                 package library resolved conf-file)))))
                   (for-each check-settings
-                            (find-files out "^settings$")))))))))
+                            (find-files out "^settings$"))
+                  (for-each (lambda (conf)
+                              (check-libdir conf "ghc-bignum"
+                                            "libgmp" "gmp"))
+                            (find-files out
+                                        "^ghc-bignum-.*\\.conf$"))
+                  (for-each (lambda (conf)
+                              (check-libdir conf "rts"
+                                            "libffi" "ffi"))
+                            (find-files out "^rts-.*\\.conf$")))))))))
 
     ;; Host libraries of the stage-1 compiler itself (native, as in
     ;; ghc-9.10): bash-minimal, gmp, ncurses, libffi.  The Hurd builds
@@ -608,16 +728,17 @@
     ;; never enter this build's host search paths (see
     ;; scrub-search-paths).
     (inputs (list bash-minimal gmp ncurses libffi))
-    ;; Target libraries are propagated: a consumer linking target
-    ;; code with this compiler needs the Hurd gmp/libffi/ncurses on
-    ;; its library search path (the configure flags drop
-    ;; --with-gmp-* when cross, so nothing in the installed settings
-    ;; names the gmp directory; nixpkgs carries the same libraries
-    ;; on the cross compiler's own search path via depsTargetTarget).
-    ;; Propagation puts their lib dirs in every consumer's
-    ;; LIBRARY_PATH through the standard set-paths phase, with no
-    ;; consumer-side PATH or input fiddling.
-    (propagated-inputs (list %hurd-gmp %hurd-libffi %hurd-ncurses))
+    ;; Target libraries are NOT propagated.  Propagation would put
+    ;; the Hurd lib dirs into every consumer's LIBRARY_PATH, which
+    ;; only the host gcc reads (the cross gcc reads
+    ;; CROSS_LIBRARY_PATH, defined only for consumers carrying the
+    ;; cross gcc as an input) - and it puts Hurd and Linux libraries
+    ;; on one host search path, the mixed-libc hazard the scrub
+    ;; exists to prevent.  Instead the installed compiler names its
+    ;; target libraries itself: --with-gmp-* feeds ghc-bignum's
+    ;; package conf (see the configure flags), and libffi/ncurses
+    ;; come via --with-ffi-*/--with-curses-*.  The settings check
+    ;; phase verifies the confs name existing dirs.
     ;; The cross toolchain on PATH: x86_64-pc-gnu-gcc/-ld/-ar/-nm and
     ;; the cross libc headers/libraries, from (gnu packages cross-base).
     (native-inputs
