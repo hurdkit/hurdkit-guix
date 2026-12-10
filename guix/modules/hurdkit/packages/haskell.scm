@@ -236,24 +236,28 @@
                     (display "int main(void){return (int)mpz_sizeinbase(0,2);}\n" p)))
                 (invoke (program "gcc") "-o" "tl-probe" "tl-main.c"
                         "-lgmp" "-lffi" "-lncurses")
-                (let* ((out (with-output-to-string
-                              (lambda ()
-                                (invoke (program "readelf") "-d"
-                                        "tl-probe"))))
-                       (needed (filter (lambda (line)
-                                         (string-contains line "NEEDED"))
-                                       (string-split out #\newline))))
-                  (for-each (lambda (line)
-                              (format #t "TARGETLINK ~a~%" line))
-                            needed)
-                  (unless (any (lambda (line)
-                                 (string-contains line "libc.so.0.3"))
-                               needed)
-                    (error "target-link-check: libc.so.0.3 not in NEEDED"))
-                  (when (any (lambda (line)
-                               (string-contains line "libc.so.6"))
-                             needed)
-                    (error "target-link-check: libc.so.6 in NEEDED (Linux libc leak)")))))
+                ;; NOTE: (with-output-to-string (invoke ...)) captures
+                ;; NOTHING - invoke's child writes to fd 1 (the build
+                ;; log), not to Guile's string port; system* only
+                ;; passes the current port to the child when it is a
+                ;; FILE port.  Let the shell do it: tee puts the
+                ;; readelf output in the log AND in tl-needed.txt,
+                ;; sed prefixes the TARGETLINK lines, grep -q decides.
+                ;; sh/tee/sed/grep come from the build's
+                ;; coreutils/grep inputs.
+                (invoke "sh" "-c"
+                        (string-append (program "readelf")
+                                       " -d tl-probe"
+                                       " | tee tl-needed.txt"
+                                       " | sed 's/^/TARGETLINK /'"))
+                (unless (zero? (system* "grep" "-q"
+                                        "libc\\.so\\.0\\.3"
+                                        "tl-needed.txt"))
+                  (error "target-link-check: libc.so.0.3 not in NEEDED"))
+                (when (zero? (system* "grep" "-q"
+                                      "libc\\.so\\.6"
+                                      "tl-needed.txt"))
+                  (error "target-link-check: libc.so.6 in NEEDED (Linux libc leak)"))))
             (replace 'set-target-programs
               (lambda* (#:key inputs #:allow-other-keys)
                 (define (program name)
