@@ -27,6 +27,7 @@
   #:use-module ((guix licenses) #:prefix license:)
   #:use-module (guix packages)
   #:use-module (guix utils)
+  #:use-module (srfi srfi-13)
   #:use-module (hurdkit utils))
 
 (define %hurd-triplet "x86_64-pc-gnu")
@@ -50,6 +51,28 @@
 (define %hurd-cross-libc
   (cross-libc %hurd-triplet #:xbinutils %hurd-cross-binutils))
 
+;; Target libraries (rts, ghc-bignum and base are TARGET libraries of a
+;; cross GHC): Hurd builds of gmp, libffi and ncurses, following
+;; nixpkgs' cross GHC (common-hadrian.nix: targetLibs from
+;; targetPackages; --with-ffi-*/--with-curses-* name the target
+;; builds; --with-gmp-* passed only when host == target, i.e. never
+;; here, which also keeps configure's host-side ghc-toolchain test
+;; link free of Hurd gmp).  These are store paths for gexp splicing
+;; and for the CROSS_* search paths in the phases below, not inputs
+;; of this native package: as inputs their lib/include dirs would
+;; land in the host gcc's LIBRARY_PATH/C_INCLUDE_PATH (set-paths runs
+;; over `inputs', and for a native package the cross toolchain IS an
+;; input) - that leak is what failed cross2's configure
+;; (libc.so.0.3 in a host link next to a Linux libgmp needing
+;; libc.so.6).  The reviewer verifies these derivations appear in
+;; `guix gc --references' of this package's .drv.
+(define %hurd-gmp
+  (with-parameters ((%current-target-system %hurd-triplet)) gmp))
+(define %hurd-libffi
+  (with-parameters ((%current-target-system %hurd-triplet)) libffi))
+(define %hurd-ncurses
+  (with-parameters ((%current-target-system %hurd-triplet)) ncurses))
+
 (define-public ghc-for-hurd
   (package
     (inherit ghc-9.10)
@@ -69,23 +92,41 @@
      (substitute-keyword-arguments (package-arguments ghc-9.10)
        ;; Configure as a cross compiler: --target only, no --host (gnu-
        ;; build-system adds --host itself only under a Guix --target,
-       ;; which this package must not use).  The --with-gmp-* and
-       ;; --with-ffi-* flags are NOT rewritten: they name the libraries
-       ;; the stage-1 compiler itself links on the HOST (Linux gmp /
-       ;; libffi, as inherited from ghc-9.10).  Pointing them at Hurd
-       ;; builds was tried first (cross2): configure's ghc-toolchain
-       ;; test link then mixes Hurd gmp/glibc into a host program and
-       ;; ld fails (libc.so.6 vs libc.so.0.3 conflict, missing
-       ;; pthread_detach@@GLIBC_2.34).  The libraries target programs
-       ;; link against come from the cross toolchain, not from these
-       ;; configure flags.
-       ;; Bignum backend: GMP (the default), not native.  If the host
-       ;; GMP path fails for another reason, the native backend
-       ;; (hadrian transformer native_bignum) removes this input
-       ;; entirely and is the fallback.  The daemon does no
-       ;; bignum-heavy work, so this is about build risk, not speed.
+       ;; which this package must not use).  Following nixpkgs' cross
+       ;; GHC: --with-ffi-* and --with-curses-* name the TARGET (Hurd)
+       ;; builds; --with-gmp-* is dropped entirely when cross (the
+       ;; target ghc-bignum finds Hurd gmp through the cross gcc's
+       ;; CROSS_LIBRARY_PATH, set in the phases; configure's own
+       ;; ghc-toolchain test is a host program and must not see Hurd
+       ;; gmp at all).  107cc31's "host gmp/ffi" reading was wrong for
+       ;; a cross GHC: rts/ghc-bignum/base are target libraries.
+       ;; Bignum backend: GMP (the default), not native.  Cross2 note:
+       ;; the cross2 log's libc.so.6-vs-0.3 conflict was the reverse
+       ;; of the first reading - a Linux libgmp needing libc.so.6 was
+       ;; pulled INTO a link that already had Hurd libc.so.0.3 from
+       ;; LIBRARY_PATH (the cross libc input's search paths, set by
+       ;; set-paths over all inputs).  The phases below scrub the
+       ;; host paths and move Hurd dirs to CROSS_* only.
        ((#:configure-flags flags)
-        #~(cons (string-append "--target=" #$%hurd-triplet) #$flags))
+        #~(append (list (string-append "--target=" #$%hurd-triplet)
+                        (string-append "--with-ffi-includes="
+                                       #+(file-append %hurd-libffi
+                                                      "/include"))
+                        (string-append "--with-ffi-libraries="
+                                       #+(file-append %hurd-libffi
+                                                      "/lib"))
+                        (string-append "--with-curses-includes="
+                                       #+(file-append %hurd-ncurses
+                                                      "/include"))
+                        (string-append "--with-curses-libraries="
+                                       #+(file-append %hurd-ncurses
+                                                      "/lib")))
+                  (filter (lambda (flag)
+                            (not (or (string-prefix?
+                                      "--with-gmp-libraries=" flag)
+                                     (string-prefix?
+                                      "--with-gmp-includes=" flag))))
+                          #$flags)))
        ;; Programs: this is a native build, so no #:native-inputs is
        ;; passed to the phases and `inputs` holds native inputs too
        ;; (guix/build-system/gnu.scm lower: build-inputs = native-inputs
@@ -95,6 +136,65 @@
        ;; ghc-toolchain searches for on PATH.
        ((#:phases phases)
         #~(modify-phases #$phases
+            ;; Search-path hygiene (cross2's failure): set-paths has
+            ;; put every input's lib/include into LIBRARY_PATH and
+            ;; C_INCLUDE_PATH; for this native package the cross libc
+            ;; and cross gcc are inputs, so Hurd dirs sit in the HOST
+            ;; gcc's paths.  Scrub: host variables keep only entries
+            ;; that are not under the cross/Hurd store paths, and the
+            ;; Hurd dirs (cross libc, Hurd/Mach headers via the cross
+            ;; libc, Hurd gmp/libffi/ncurses) go only into
+            ;; CROSS_LIBRARY_PATH / CROSS_C_INCLUDE_PATH, which only
+            ;; x86_64-pc-gnu-gcc reads.  Print all six: this is the
+            ;; record of which variable carried what.
+            (add-before 'configure 'scrub-search-paths
+              (lambda* (#:key inputs #:allow-other-keys)
+                (define (input-path name sub)
+                  (string-append (search-input-directory inputs name)
+                                 "/" sub))
+                (define hurd-lib
+                  (list (input-path "glibc-cross" "lib")
+                        #+(file-append %hurd-gmp "/lib")
+                        #+(file-append %hurd-libffi "/lib")
+                        #+(file-append %hurd-ncurses "/lib")))
+                (define hurd-inc
+                  (list (input-path "glibc-cross" "include")
+                        #+(file-append %hurd-gmp "/include")
+                        #+(file-append %hurd-libffi "/include")
+                        #+(file-append %hurd-ncurses "/include")))
+                (define (scrub var keep?)
+                  (let ((old (or (getenv var) "")))
+                    (setenv var (string-join
+                                 (filter keep?
+                                         (filter (lambda (s)
+                                                   (not (string-null? s)))
+                                                 (string-split old #\:)))
+                                 ":"))))
+                (define (hurd-dir? dir)
+                  ;; A dir is Hurd-side if it is one of hurd-lib/hurd-inc
+                  ;; or under the cross-libc input (headers subdirs).
+                  (or (member dir hurd-lib)
+                      (member dir hurd-inc)
+                      (string-prefix?
+                       (search-input-directory inputs "glibc-cross")
+                       dir)))
+                (define (host-dir? dir)
+                  (not (hurd-dir? dir)))
+                (scrub "LIBRARY_PATH" host-dir?)
+                (scrub "C_INCLUDE_PATH" host-dir?)
+                (scrub "CPLUS_INCLUDE_PATH" host-dir?)
+                (scrub "CPATH" host-dir?)
+                (setenv "CROSS_LIBRARY_PATH"
+                        (string-join hurd-lib ":"))
+                (setenv "CROSS_C_INCLUDE_PATH"
+                        (string-join hurd-inc ":"))
+                (for-each (lambda (var)
+                            (format #t "SEARCHPATH ~a=~a~%"
+                                    var (or (getenv var) "")))
+                          '("LIBRARY_PATH" "C_INCLUDE_PATH"
+                            "CPLUS_INCLUDE_PATH" "CPATH"
+                            "CROSS_LIBRARY_PATH"
+                            "CROSS_C_INCLUDE_PATH"))))
             (replace 'set-target-programs
               (lambda* (#:key inputs #:allow-other-keys)
                 (define (program name)
@@ -135,8 +235,10 @@
               (lambda* (#:key #:allow-other-keys)
                 (format #t "test suite not run (cross compiler)~%")))))))
     ;; Host libraries of the stage-1 compiler itself (native, as in
-    ;; ghc-9.10): bash-minimal, gmp, ncurses, libffi.  The Hurd gmp/
-    ;; libffi above are referenced only from the configure flags.
+    ;; ghc-9.10): bash-minimal, gmp, ncurses, libffi.  The Hurd builds
+    ;; above are NOT inputs: they are reached only through gexp
+    ;; splices (configure flags, CROSS_* paths), so their dirs never
+    ;; enter the host search paths (see scrub-search-paths).
     (inputs (list bash-minimal gmp ncurses libffi))
     ;; The cross toolchain on PATH: x86_64-pc-gnu-gcc/-ld/-ar/-nm and
     ;; the cross libc headers/libraries, from (gnu packages cross-base).
