@@ -380,16 +380,29 @@
               (lambda* (#:key #:allow-other-keys)
                 (format #t "test suite not run (cross compiler)~%")))
             ;; Install: do NOT use hadrian's "install" rule.  It runs
-            ;; the bindist's configure with only --prefix, so host and
-            ;; target both default to the build machine and configure
-            ;; then tries to RUN the cross-compiled conftest ("cannot
-            ;; run C compiled programs").  Following nixpkgs' cross
-            ;; GHC: run binary-dist-dir (the build phase), then run
-            ;; the bindist configure ourselves with --host and
-            ;; --target naming the Hurd triplet (the cross toolchain
-            ;; is already in CC/CXX/LD/... from set-target-programs,
-            ;; and CROSS_* from scrub-search-paths), then make
-            ;; install.  The inherited remove-unnecessary-references
+            ;; the bindist's configure with only --prefix; with no
+            ;; aliases given, FPTOOLS_SET_PLATFORMS_VARS overrides
+            ;; build/host/target from the bootstrap platform and
+            ;; autoconf canonicalizes all three to the build machine,
+            ;; so configure tries to RUN the cross-compiled conftest
+            ;; ("cannot run C compiled programs").  Following
+            ;; nixpkgs' cross GHC: run binary-dist-dir (the build
+            ;; phase), then run the bindist configure ourselves with
+            ;; the SAME flags as the main configure - --target only,
+            ;; no --host.  The stage-1 compiler runs on Linux and
+            ;; targets the Hurd, so --host=<triplet> would tell the
+            ;; bindist configure the installed ghc runs on the Hurd
+            ;; (host == target: empty cross prefix, NotCrossCompiling,
+            ;; unprefixed binary names the bindist does not hold).
+            ;; With --target only, host != target in the bindist
+            ;; configure's CrossCompiling test, cross_compiling=yes
+            ;; is set, and autoconf does not run conftests - as in
+            ;; the main configure with the same CC.  The cross
+            ;; toolchain is already in CC/CXX/LD/... from
+            ;; set-target-programs, and CROSS_* from
+            ;; scrub-search-paths.  Then make install, and print what
+            ;; the installed settings name for the C compiler, ld
+            ;; and ar.  The inherited remove-unnecessary-references
             ;; phase after install still applies.
             (replace 'install
               (lambda* (#:key outputs #:allow-other-keys)
@@ -400,10 +413,15 @@
                   (invoke "sh" "configure"
                           (string-append "--prefix="
                                          (assoc-ref outputs "out"))
-                          (string-append "--host=" #$%hurd-triplet)
                           (string-append "--target="
                                          #$%hurd-triplet))
-                  (invoke "make" "install"))))))))
+                  (invoke "make" "install")
+                  (invoke "sh" "-c"
+                          (string-append "grep -E 'C compiler command|"
+                                         "C++ compiler command|ld command|"
+                                         "ar command|ranlib command' "
+                                         (assoc-ref outputs "out")
+                                         "/lib/ghc-*/lib/settings")))))))))
     ;; Host libraries of the stage-1 compiler itself (native, as in
     ;; ghc-9.10): bash-minimal, gmp, ncurses, libffi.  The Hurd builds
     ;; above are NOT inputs: they are reached only through gexp
