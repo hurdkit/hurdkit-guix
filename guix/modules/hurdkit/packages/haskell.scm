@@ -176,7 +176,7 @@
             ;; record of which variable carried what.
             (add-before 'configure 'scrub-search-paths
               (lambda* (#:key #:allow-other-keys)
-                ;; Hurd-side test (reviewer point 2): an entry is
+                ;; Hurd-side test: an entry is
                 ;; Hurd-side when its store item name contains
                 ;; "-cross-x86_64-pc-gnu" - that covers the cross
                 ;; libc AND its propagated inputs (Hurd, Mach and

@@ -4,7 +4,7 @@
 set -euo pipefail
 here=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 ghc=${1:-ghc}
-work=$(mktemp -d /tmp/hs9-probe-gate.XXXXXX)
+work=$(mktemp -d /tmp/hurd-haskell-probe-gate.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 "$ghc" -threaded -rtsopts -with-rtsopts=-N -O2 \
     -outputdir "$work" -o "$work/HurdProbe" \

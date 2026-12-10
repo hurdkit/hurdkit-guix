@@ -17,9 +17,10 @@
 -- fcntl record lock taken by one process and refused to a second; allocation
 -- of a few hundred MB across two capabilities with major GCs.
 --
--- Boot libraries only (base, bytestring, containers, unix, process, stm,
--- time) plus a three-function C helper (socketpair, monotonic clock, record
--- locks) in probe.c.  The lock check runs the probe itself (argv "locktry")
+-- Boot libraries only (base, bytestring, containers, directory, unix,
+-- process, stm, time) plus a three-function C helper (socketpair,
+-- monotonic clock, record locks) in probe.c.  The lock check runs
+-- the probe itself (argv "locktry")
 -- as the second process, so no helper binary is needed.
 
 module Main (main) where
@@ -52,7 +53,9 @@ import Foreign.Storable (peekElemOff)
 import System.Environment (getArgs, getExecutablePath)
 import System.Exit (ExitCode (..), exitWith)
 import System.IO (hFlush, stdout)
+import System.Directory (getTemporaryDirectory)
 import System.Posix.IO.ByteString (closeFd, fdRead, fdWrite)
+import System.Posix.Process (getProcessID)
 import System.Posix.Signals (Handler (..), installHandler, raiseSignal, sigUSR1)
 import System.Posix.Types (Fd (..))
 import qualified Data.ByteString.Char8 as C8
@@ -178,9 +181,9 @@ checkSocket =
             msg <- fdRead a 64
             _ <- fdWrite a msg
             pure ()
-          _ <- fdWrite b (C8.pack "hs9-poll")
+          _ <- fdWrite b (C8.pack "probe-poll")
           reply <- fdRead b 64
-          pure (expect (reply == C8.pack "hs9-poll") "echo-over-socketpair" ("echo=" ++ C8.unpack reply))
+          pure (expect (reply == C8.pack "probe-poll") "echo-over-socketpair" ("echo=" ++ C8.unpack reply))
 
 -- 5. Child process with pipes and an exit code; several children at once.
 checkChild :: IO Verdict
@@ -236,7 +239,9 @@ checkMonotonic = do
 checkLock :: IO Verdict
 checkLock = do
   exe <- getExecutablePath
-  let lockPath = "/tmp/hs9-probe-lock"
+  tmp <- getTemporaryDirectory
+  pid <- getProcessID
+  let lockPath = tmp ++ "/hurd-haskell-probe-lock-" ++ show pid
   held <- withCString lockPath c_lockHold
   if held /= 0
     then pure (Fail "could-not-take-lock-in-probe-process")
