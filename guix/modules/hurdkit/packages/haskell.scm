@@ -180,9 +180,26 @@
                 (define (split-path var)
                   (filter (lambda (s) (not (string-null? s)))
                           (string-split (or (getenv var) "") #\:)))
+                (define (toolchain-dir? dir)
+                  ;; The cross toolchain packages' OWN directories
+                  ;; (the cross gcc's include/c++ among them) are
+                  ;; neither host dirs nor target-library dirs: the
+                  ;; cross gcc already carries its own paths, and
+                  ;; sweeping them into CROSS_C_INCLUDE_PATH makes a
+                  ;; C compile find <stdatomic.h> under include/c++/
+                  ;; (then dying on bits/c++config.h) instead of in
+                  ;; gcc's fixed headers.  Scrub them out of the host
+                  ;; variables and do not add them to CROSS_*.
+                  (or (string-prefix? #+(file-append %hurd-cross-gcc
+                                                      "")
+                                      dir)
+                      (string-prefix?
+                       #+(file-append %hurd-cross-binutils "")
+                       dir)))
                 (define (hurd-side? dir)
-                  (string-contains dir (string-append "-cross-"
-                                                      #$%hurd-triplet)))
+                  (and (string-contains dir (string-append "-cross-"
+                                                           #$%hurd-triplet))
+                       (not (toolchain-dir? dir))))
                 (define (print-paths tag)
                   (for-each (lambda (var)
                               (format #t "SEARCHPATH-~a ~a=~a~%"
@@ -231,9 +248,12 @@
                                  (cons (car xs) seen)
                                  (cons (car xs) out))))))
                 (define (host-only var)
+                  ;; Host variables keep neither Hurd-side entries
+                  ;; nor the cross toolchain's own directories.
                   (setenv var (string-join
                                (filter (lambda (d)
-                                         (not (hurd-side? d)))
+                                         (not (or (hurd-side? d)
+                                                  (toolchain-dir? d))))
                                        (split-path var))
                                ":")))
                 (host-only "LIBRARY_PATH")
