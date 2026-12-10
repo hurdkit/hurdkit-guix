@@ -405,32 +405,104 @@
             ;; and ar.  The inherited remove-unnecessary-references
             ;; phase after install still applies.
             (replace 'install
-              (lambda* (#:key outputs #:allow-other-keys)
+              (lambda* (#:key inputs outputs #:allow-other-keys)
                 (define bindist
                   (string-append "_build/bindist/ghc-9.10.2-"
                                  #$%hurd-triplet))
+                (define (tool name)
+                  (search-input-file
+                   inputs
+                   (string-append "bin/" #$%hurd-triplet "-" name)))
                 (with-directory-excursion bindist
+                  ;; Absolute tool paths, and --disable-distro-toolchain:
+                  ;; the bindist configure defaults EnableDistroToolchain
+                  ;; to hadrian's substituted value, under which
+                  ;; fp_settings.m4 records only the BASENAME of each
+                  ;; tool ("C compiler command" = "x86_64-pc-gnu-gcc"),
+                  ;; so the installed compiler cannot find its tools
+                  ;; without them on PATH.  With the distro toolchain
+                  ;; disabled the settings keep the full paths (CC from
+                  ;; the argument, AR via FP_PROG_AR/$AR, ...).  The
+                  ;; absolute paths reference the cross toolchain in
+                  ;; the store closure - intended: Guix scans for
+                  ;; references, so ghc-for-hurd keeps its cross gcc
+                  ;; and binutils alive for every consumer.
                   (invoke "sh" "configure"
                           (string-append "--prefix="
                                          (assoc-ref outputs "out"))
                           (string-append "--target="
-                                         #$%hurd-triplet))
-                  (invoke "make" "install")
-                  ;; Diagnostic only: print what the installed
-                  ;; settings name for the toolchain.  A cross
-                  ;; compiler's lib dir carries the target prefix
-                  ;; (lib/<triplet>-ghc-<version>/lib/settings), so
-                  ;; glob *ghc-*; and never let the print fail the
-                  ;; phase after a successful make install.
-                  (system* "sh" "-c"
-                           (string-append "for f in "
-                                          (assoc-ref outputs "out")
-                                          "/lib/*ghc-*/lib/settings; do "
-                                          "echo \"SETTINGS-FILE $f\"; "
-                                          "grep -E 'C compiler command|"
-                                          "C++ compiler command|ld command|"
-                                          "ar command|ranlib command' "
-                                          "\"$f\" || true; done")))))))))
+                                         #$%hurd-triplet)
+                          "--disable-distro-toolchain"
+                          (string-append "CC=" (tool "gcc"))
+                          (string-append "CXX=" (tool "g++"))
+                          (string-append "LD=" (tool "ld"))
+                          (string-append "AR=" (tool "ar"))
+                          (string-append "RANLIB=" (tool "ranlib"))
+                          (string-append "NM=" (tool "nm")))
+                  (invoke "make" "install"))
+                ;; Belt and braces: any tool the configure still
+                ;; recorded by bare triplet-prefixed name (in the
+                ;; settings file or the installed target files) is
+                ;; rewritten to its absolute store path.
+                (let ((out (assoc-ref outputs "out"))
+                      (bare-pattern
+                       (string-append (string (integer->char 34))
+                                      #$%hurd-triplet
+                                      "-(gcc|g\\+\\+|ld|ar|ranlib|nm|strip)"
+                                      (string (integer->char 34)))))
+                  (for-each
+                   (lambda (file)
+                     (substitute* file
+                       ((bare-pattern _ prog)
+                        (string-append (string (integer->char 34))
+                                       (tool prog)
+                                       (string (integer->char 34))))))
+                   (append (find-files out "^settings$")
+                           (find-files out "\\.target$")))
+                  ;; The check: every "... command" entry in the
+                  ;; settings file must be an absolute path to an
+                  ;; existing file.  This fails the phase if the
+                  ;; installed compiler would need its tools on PATH.
+                  ;; Plain Guile only (no regex/read-line modules in
+                  ;; the builder's default imports): split the file
+                  ;; into lines and pull the first quoted span out.
+                  (define (file-lines path)
+                    (call-with-input-file path
+                      (lambda (p)
+                        (let loop ((chars '()) (lines '()))
+                          (let ((c (read-char p)))
+                            (cond
+                             ((eof-object? c)
+                              (reverse (if (null? chars)
+                                           lines
+                                           (cons (list->string
+                                                  (reverse chars))
+                                                 lines))))
+                             ((char=? c #\newline)
+                              (loop '() (cons (list->string
+                                               (reverse chars))
+                                              lines)))
+                             (else (loop (cons c chars) lines))))))))
+                  (define (check-settings-line file line)
+                    (when (string-contains line " command")
+                      (format #t "SETTINGS ~a~%" line)
+                      (let* ((q1 (string-index line (integer->char 34)))
+                             (q2 (and q1 (string-index-right
+                                          line (integer->char 34)))))
+                        (when (and q1 q2 (> q2 q1))
+                          (let ((tool-path (substring line (+ q1 1) q2)))
+                            (unless (and (string-prefix? "/" tool-path)
+                                         (file-exists? tool-path))
+                              (error "settings tool is not an absolute existing path: ~a in ~a"
+                                     tool-path file)))))))
+                  (for-each
+                   (lambda (file)
+                     (format #t "SETTINGS-FILE ~a~%" file)
+                     (for-each (lambda (line)
+                                 (check-settings-line file line))
+                               (file-lines file)))
+                   (find-files out "^settings$")))))))))
+
     ;; Host libraries of the stage-1 compiler itself (native, as in
     ;; ghc-9.10): bash-minimal, gmp, ncurses, libffi.  The Hurd builds
     ;; above are NOT inputs: they are reached only through gexp
