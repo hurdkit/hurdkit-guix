@@ -13,9 +13,12 @@
  * the limit raised first.  Raising it takes the host
  * privileged port (vm_set_size_limit); only root gets one.
  * glibc's setrlimit(RLIMIT_AS) on the Hurd only stores the
- * value - it never calls vm_set_size_limit - so both calls
- * are needed: the Mach limit is the real cap, and GHC's heap
- * reservation reads RLIMIT_AS.
+ * value - it never calls vm_set_size_limit - and the exec'd
+ * program does not see it: it keeps the default RLIMIT_AS.
+ * The Mach raise is the fix.  A consumer that sizes a heap
+ * reservation from RLIMIT_AS (the GHC runtime reserves 2/3
+ * of it) therefore reserves against the default, and that
+ * fits under the raised Mach limit.
  *
  * LIMIT is a byte count, with an optional K/M/G suffix
  * (powers of 1024).  The limit is only ever raised: if it is
@@ -100,9 +103,10 @@ int main(int argc, char **argv)
         }
     }
 
-    /* RLIMIT_AS up to the same value (raise only), so consumers
-     * that size reservations from it (the GHC runtime reserves
-     * 2/3 of RLIMIT_AS) work against the real limit. */
+    /* RLIMIT_AS up to the same value (raise only).  On the Hurd
+     * the exec'd program does not see this value (see the header
+     * comment); the call is kept so the raise is complete if
+     * rlimits ever cross exec. */
     struct rlimit rl;
     if (getrlimit(RLIMIT_AS, &rl) != 0) {
         perror("vm-limit-launcher: getrlimit(RLIMIT_AS)");

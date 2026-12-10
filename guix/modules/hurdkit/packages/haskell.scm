@@ -860,12 +860,13 @@ GNU/Hurd.  Built with the cross GHC; the output is a Hurd binary.")
 Built with the cross gcc; the output is a Hurd binary.")
     (license license:gpl3+)))
 
-;; Raises the Mach per-task VM size limit (and RLIMIT_AS to the
-;; same value), then execs its arguments.  The goonix Haskell
-;; daemon runs through this on the Hurd: GNU Mach caps a task's
-;; committed address space at the physical memory size, and the
-;; GHC runtime's heap reservation (2/3 of RLIMIT_AS) plus thread
-;; stacks exceed that on a small guest.
+;; Raises the Mach per-task VM size limit, then execs its
+;; arguments.  The goonix Haskell daemon runs through this on
+;; the Hurd: GNU Mach caps a task's committed address space at
+;; the physical memory size, and the GHC runtime's heap
+;; reservation plus thread stacks exceed that on a small guest.
+;; The exec'd program keeps the default RLIMIT_AS on the Hurd
+;; (see the launcher's header comment).
 (define-public vm-limit-launcher
   (hurd-cross-c-program
    "vm-limit-launcher"
