@@ -16,7 +16,7 @@
   #:use-module (hurdkit packages hurd)
   #:use-module (hurdkit utils))
 
-(define %virtio-commit "49bb39114a94042177881fb80c7a9a973ccbbab6")
+(define %virtio-commit "356f94aa5e1f3f82ce8f237ac4891a50129184eb")
 
 ;; These are source/header inputs to a cross build, not a native Hurd toolchain.
 ;; In particular the Hurd core-header union contains the .defs consumed by MIG.
@@ -70,7 +70,7 @@ directory is the one of Hurdkit's Hurd.")
              (commit %virtio-commit)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1bd0pszzhlygvcr10na1z2qhnkbf4zi5wb3ii7hq0vxvxkd7iqyj"))))
+        (base32 "1drdm48n6xfxybwiblhhsrs1ixb29ilxypsqvk66p6saaiab1gfy"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -122,7 +122,7 @@ in.")
     (license license:gpl3+)))
 
 ;; The 9P2000.L client translator that mounts a virtio-9p share.
-(define %9pfs-commit "b5b23deb1df6eb383fd2c0f5271c068861b745a8")
+(define %9pfs-commit "86dbe7fae29a601737a34bb002c4a349b4ca5c59")
 
 (define-public hurd-9pfs
   (package
@@ -132,11 +132,11 @@ in.")
      (origin
        (method git-fetch)
        (uri (git-reference
-             (url "https://github.com/bugaevc/9pfs.git")
+             (url "https://github.com/hurdkit/9pfs.git")
              (commit %9pfs-commit)))
        (file-name (git-file-name "9pfs" version))
        (sha256
-        (base32 "1wszm163qyzskzpiyhcx2mb2ilpdn2v4f9ays3pfy7qwv2592r1k"))))
+        (base32 "0045i1vkfhv1a98453a4dsrff6vrfzx2gb7wp2p7806ibbp5s2zn"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -161,7 +161,7 @@ in.")
                mig)))
     (inputs (list hurd))
     (supported-systems '("x86_64-gnu" "i586-gnu"))
-    (home-page "https://github.com/bugaevc/9pfs")
+    (home-page "https://github.com/hurdkit/9pfs")
     (synopsis "9P2000.L client translator for the Hurd")
     (description "9pfs is a Hurd translator that mounts a directory exported
 by a 9P2000.L server, such as QEMU's virtio-9p device.")
@@ -173,7 +173,7 @@ by a 9P2000.L server, such as QEMU's virtio-9p device.")
 ;; the hash here, then adapt guix_virtio_test.sh to what they expect.
 ;; (hurdkit packages tests) builds Hurdkit's test programs from the same
 ;; checkout.
-(define %matrices-commit "de26751511f571f9029c5777a51729190a5d32c7")
+(define %matrices-commit "efc9d775a0b463ac0ebb8eb3019ef16875d75a68")
 
 (define-public hurdkit-virtio-matrices
   (package
@@ -187,7 +187,7 @@ by a 9P2000.L server, such as QEMU's virtio-9p device.")
              (commit %matrices-commit)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0j6vw9hy2gff4wf0w4cwrwy0g6bn3jbrg68i4glsk2zs9qrrlqwj"))))
+        (base32 "0zdkj8sqz4msdpi3b690k1splddm2jn4ka9f4p77fwmmlmn87zic"))))
     (build-system copy-build-system)
     (arguments
      (list #:install-plan
