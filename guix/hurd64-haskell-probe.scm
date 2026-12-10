@@ -11,7 +11,9 @@
 (use-modules (gnu)
              (hurdkit packages haskell))
 
-(define %os (primitive-load "hurd64.scm"))
+(define %os (primitive-load
+            (string-append (dirname (current-filename))
+                           "/hurd64.scm")))
 
 (operating-system
   (inherit %os)
