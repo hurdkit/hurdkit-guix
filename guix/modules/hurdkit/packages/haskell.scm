@@ -148,53 +148,112 @@
             ;; x86_64-pc-gnu-gcc reads.  Print all six: this is the
             ;; record of which variable carried what.
             (add-before 'configure 'scrub-search-paths
-              (lambda* (#:key inputs #:allow-other-keys)
-                (define (input-path name sub)
-                  (string-append (search-input-directory inputs name)
-                                 "/" sub))
-                (define hurd-lib
-                  (list (input-path "glibc-cross" "lib")
-                        #+(file-append %hurd-gmp "/lib")
-                        #+(file-append %hurd-libffi "/lib")
-                        #+(file-append %hurd-ncurses "/lib")))
-                (define hurd-inc
-                  (list (input-path "glibc-cross" "include")
-                        #+(file-append %hurd-gmp "/include")
-                        #+(file-append %hurd-libffi "/include")
-                        #+(file-append %hurd-ncurses "/include")))
-                (define (scrub var keep?)
-                  (let ((old (or (getenv var) "")))
-                    (setenv var (string-join
-                                 (filter keep?
-                                         (filter (lambda (s)
-                                                   (not (string-null? s)))
-                                                 (string-split old #\:)))
-                                 ":"))))
-                (define (hurd-dir? dir)
-                  ;; A dir is Hurd-side if it is one of hurd-lib/hurd-inc
-                  ;; or under the cross-libc input (headers subdirs).
-                  (or (member dir hurd-lib)
-                      (member dir hurd-inc)
-                      (string-prefix?
-                       (search-input-directory inputs "glibc-cross")
-                       dir)))
-                (define (host-dir? dir)
-                  (not (hurd-dir? dir)))
-                (scrub "LIBRARY_PATH" host-dir?)
-                (scrub "C_INCLUDE_PATH" host-dir?)
-                (scrub "CPLUS_INCLUDE_PATH" host-dir?)
-                (scrub "CPATH" host-dir?)
+              (lambda* (#:key #:allow-other-keys)
+                ;; Hurd-side test (reviewer point 2): an entry is
+                ;; Hurd-side when its store item name contains
+                ;; "-cross-x86_64-pc-gnu" - that covers the cross
+                ;; libc AND its propagated inputs (Hurd, Mach and
+                ;; core headers, glibc/hurd-headers, hurd-minimal),
+                ;; whose dirs set-paths also put in the host paths.
+                ;; (search-input-directory is NOT an input-name
+                ;; lookup; it searches inputs for a subdirectory of
+                ;; that name and raises when absent - the spliced
+                ;; package below is the correct way to name it.)
+                (define (split-path var)
+                  (filter (lambda (s) (not (string-null? s)))
+                          (string-split (or (getenv var) "") #\:)))
+                (define (hurd-side? dir)
+                  (string-contains dir (string-append "-cross-"
+                                                      #$%hurd-triplet)))
+                (define (print-paths tag)
+                  (for-each (lambda (var)
+                              (format #t "SEARCHPATH-~a ~a=~a~%"
+                                      tag var (or (getenv var) "")))
+                            '("LIBRARY_PATH" "C_INCLUDE_PATH"
+                              "CPLUS_INCLUDE_PATH" "CPATH"
+                              "CROSS_LIBRARY_PATH"
+                              "CROSS_C_INCLUDE_PATH")))
+                (print-paths "before")
+                (define hurd-lib-entries
+                  (append (filter hurd-side?
+                                  (split-path "LIBRARY_PATH"))
+                          (filter hurd-side?
+                                  (split-path "CROSS_LIBRARY_PATH"))
+                          (list #+(file-append %hurd-cross-libc "/lib")
+                                #+(file-append %hurd-gmp "/lib")
+                                #+(file-append %hurd-libffi "/lib")
+                                #+(file-append %hurd-ncurses "/lib"))))
+                (define hurd-inc-entries
+                  (append (append (filter hurd-side?
+                                          (split-path "C_INCLUDE_PATH"))
+                                  (filter hurd-side?
+                                          (split-path
+                                           "CPLUS_INCLUDE_PATH"))
+                                  (filter hurd-side?
+                                          (split-path "CPATH")))
+                          (filter hurd-side?
+                                  (split-path "CROSS_C_INCLUDE_PATH"))
+                          (list #+(file-append %hurd-cross-libc
+                                               "/include")
+                                #+(file-append %hurd-gmp "/include")
+                                #+(file-append %hurd-libffi "/include")
+                                #+(file-append %hurd-ncurses
+                                               "/include"))))
+                (define (dedupe ls)
+                  (fold-right (lambda (x acc)
+                                (if (member x acc) acc (cons x acc)))
+                              '() ls))
+                (define (host-only var)
+                  (setenv var (string-join
+                               (filter (lambda (d)
+                                         (not (hurd-side? d)))
+                                       (split-path var))
+                               ":")))
+                (host-only "LIBRARY_PATH")
+                (host-only "C_INCLUDE_PATH")
+                (host-only "CPLUS_INCLUDE_PATH")
+                (host-only "CPATH")
                 (setenv "CROSS_LIBRARY_PATH"
-                        (string-join hurd-lib ":"))
+                        (string-join (dedupe hurd-lib-entries) ":"))
                 (setenv "CROSS_C_INCLUDE_PATH"
-                        (string-join hurd-inc ":"))
-                (for-each (lambda (var)
-                            (format #t "SEARCHPATH ~a=~a~%"
-                                    var (or (getenv var) "")))
-                          '("LIBRARY_PATH" "C_INCLUDE_PATH"
-                            "CPLUS_INCLUDE_PATH" "CPATH"
-                            "CROSS_LIBRARY_PATH"
-                            "CROSS_C_INCLUDE_PATH"))))
+                        (string-join (dedupe hurd-inc-entries) ":"))
+                (print-paths "after")))
+            ;; Reviewer point 4: prove the target libraries resolve
+            ;; BEFORE the long hadrian build.  Three-line C program,
+            ;; linked with the cross gcc against the Hurd gmp/ffi/
+            ;; ncurses through CROSS_* only; NEEDED must list
+            ;; libc.so.0.3 (Hurd libc) and no libc.so.6 (Linux libc -
+            ;; the cross2 failure signature).  Fails the build early.
+            (add-after 'scrub-search-paths 'target-link-check
+              (lambda* (#:key inputs #:allow-other-keys)
+                (define (program name)
+                  (search-input-file inputs
+                                     (string-append "bin/" #$%hurd-triplet
+                                                    "-" name)))
+                (call-with-output-file "tl-main.c"
+                  (lambda (p)
+                    (display "#include <gmp.h>\n" p)
+                    (display "int main(void){return (int)mpz_sizeinbase(0,2);}\n" p)))
+                (invoke (program "gcc") "-o" "tl-probe" "tl-main.c"
+                        "-lgmp" "-lffi" "-lncurses")
+                (let* ((out (with-output-to-string
+                              (lambda ()
+                                (invoke (program "readelf") "-d"
+                                        "tl-probe"))))
+                       (needed (filter (lambda (line)
+                                         (string-contains line "NEEDED"))
+                                       (string-split out #\newline))))
+                  (for-each (lambda (line)
+                              (format #t "TARGETLINK ~a~%" line))
+                            needed)
+                  (unless (any (lambda (line)
+                                 (string-contains line "libc.so.0.3"))
+                               needed)
+                    (error "target-link-check: libc.so.0.3 not in NEEDED"))
+                  (when (any (lambda (line)
+                               (string-contains line "libc.so.6"))
+                             needed)
+                    (error "target-link-check: libc.so.6 in NEEDED (Linux libc leak)")))))
             (replace 'set-target-programs
               (lambda* (#:key inputs #:allow-other-keys)
                 (define (program name)
