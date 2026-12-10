@@ -5,8 +5,8 @@
  * MADV_DONTNEED) second to hand freed heap pages back to the OS, and
  * prints "unable to decommit memory" when either fails with an errno
  * other than the handled cases.  On GNU/Hurd every GHC-built program
- * prints that line (seen at link time by ghc itself and at exit by the
- * probe in the Debian guest, boot13).
+ * prints that line (seen at link time by ghc itself and at exit by
+ * the runtime probe in a Debian GNU/Hurd guest).
  *
  * This program isolates the fault below GHC: it mmaps a private
  * anonymous region, touches it, then calls madvise with each advice
@@ -71,8 +71,7 @@ int main(void)
 #ifdef MADV_DONTNEED
     /* The exact RTS sequence: MADV_FREE failing (non-EINVAL) prints
        once, then MADV_DONTNEED failing prints again.  On Hurd both
-       fail ENOSYS, hence two lines per decommit — matching boot13's
-       repeated pairs. */
+       fail ENOSYS, hence two lines per decommit. */
     probe("MADV_DONTNEED-again", MADV_DONTNEED);
 #endif
     printf("MADVISE-DONE\n");

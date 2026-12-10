@@ -38,7 +38,10 @@
 (define %ghc-hurd-patches
   (list (local-file (hurdkit-patch "ghc-gnu-hurd.patch"))
         (local-file (hurdkit-patch "ghc-hurd-gnu.patch"))
-        (local-file (hurdkit-patch "ghc-linklm.patch"))))
+        (local-file (hurdkit-patch "ghc-linklm.patch"))
+        ;; hurdkit-guix's own (not Debian's): the cross build's RTS
+        ;; configure rejects the derived "x86_64-hurd" host string.
+        (local-file (hurdkit-patch "ghc-config-sub-hurd.patch"))))
 
 ;; The cross toolchain for the target, from goonix's cross-base: programs
 ;; named x86_64-pc-gnu-gcc, -ld, -ar, -nm, ... on PATH in the build.
@@ -62,9 +65,9 @@
 ;; of this native package: as inputs their lib/include dirs would
 ;; land in the host gcc's LIBRARY_PATH/C_INCLUDE_PATH (set-paths runs
 ;; over `inputs', and for a native package the cross toolchain IS an
-;; input) - that leak is what failed cross2's configure
-;; (libc.so.0.3 in a host link next to a Linux libgmp needing
-;; libc.so.6).  The reviewer verifies these derivations appear in
+;; input) - as inputs they leak Hurd dirs into the host gcc's
+;; search paths (a host link then sees libc.so.0.3 beside a Linux
+;; libgmp needing libc.so.6).  Their derivations appear in
 ;; `guix gc --references' of this package's .drv.
 (define %hurd-gmp
   (with-parameters ((%current-target-system %hurd-triplet)) gmp))
@@ -98,15 +101,15 @@
        ;; target ghc-bignum finds Hurd gmp through the cross gcc's
        ;; CROSS_LIBRARY_PATH, set in the phases; configure's own
        ;; ghc-toolchain test is a host program and must not see Hurd
-       ;; gmp at all).  107cc31's "host gmp/ffi" reading was wrong for
+       ;; gmp at all).  Naming host gmp/ffi here would be wrong for
        ;; a cross GHC: rts/ghc-bignum/base are target libraries.
-       ;; Bignum backend: GMP (the default), not native.  Cross2 note:
-       ;; the cross2 log's libc.so.6-vs-0.3 conflict was the reverse
-       ;; of the first reading - a Linux libgmp needing libc.so.6 was
-       ;; pulled INTO a link that already had Hurd libc.so.0.3 from
-       ;; LIBRARY_PATH (the cross libc input's search paths, set by
-       ;; set-paths over all inputs).  The phases below scrub the
-       ;; host paths and move Hurd dirs to CROSS_* only.
+       ;; Bignum backend: GMP (the default), not native.  Note the
+       ;; direction of the classic failure here: a Linux libgmp
+       ;; needing libc.so.6 pulled INTO a link that already had
+       ;; Hurd libc.so.0.3 from LIBRARY_PATH (the cross libc input's
+       ;; search paths, set by set-paths over all inputs).  The
+       ;; phases below scrub the host paths and move Hurd dirs to
+       ;; CROSS_* only.
        ((#:configure-flags flags)
         #~(append (list (string-append "--target=" #$%hurd-triplet)
                         (string-append "--with-ffi-includes="
@@ -122,11 +125,11 @@
                                        #+(file-append %hurd-ncurses
                                                       "/lib")))
                   ;; Drop the INHERITED --with-gmp-*, --with-ffi-* and
-                  ;; --with-curses-* flags entirely (cross5: merely
-                  ;; prepending mine left the host pairs in force -
-                  ;; autoconf takes the last occurrence - and
-                  ;; configure tested the host libffi with the cross
-                  ;; compiler).  Mine are the only ones that remain.
+                  ;; --with-curses-* flags entirely: merely prepending
+                  ;; target pairs leaves the host pairs in force -
+                  ;; autoconf takes the last occurrence - and configure
+                  ;; then tests the host libffi with the cross
+                  ;; compiler.  Mine are the only ones that remain.
                   (filter (lambda (flag)
                             (not (or (string-prefix?
                                       "--with-gmp-libraries=" flag)
@@ -152,7 +155,7 @@
        ;; ghc-toolchain searches for on PATH.
        ((#:phases phases)
         #~(modify-phases #$phases
-            ;; Search-path hygiene (cross2's failure): set-paths has
+            ;; Search-path hygiene: set-paths has
             ;; put every input's lib/include into LIBRARY_PATH and
             ;; C_INCLUDE_PATH; for this native package the cross libc
             ;; and cross gcc are inputs, so Hurd dirs sit in the HOST
@@ -219,8 +222,8 @@
                   ;; Plain Guile recursion, not SRFI-1 fold-right:
                   ;; the phases compile in the builder's own module
                   ;; environment, where srfi-1 is NOT imported just
-                  ;; because #:modules lists it (cross4 died here:
-                  ;; "Unbound variable: fold-right").
+                  ;; because #:modules lists it ("Unbound variable:
+                  ;; fold-right" at phase compile time).
                   (let loop ((xs ls) (seen '()) (out '()))
                     (cond
                      ((null? xs) (reverse out))
@@ -244,12 +247,12 @@
                 (setenv "CROSS_C_INCLUDE_PATH"
                         (string-join (dedupe hurd-inc-entries) ":"))
                 (print-paths "after")))
-            ;; Reviewer point 4: prove the target libraries resolve
-            ;; BEFORE the long hadrian build.  Three-line C program,
-            ;; linked with the cross gcc against the Hurd gmp/ffi/
-            ;; ncurses through CROSS_* only; NEEDED must list
-            ;; libc.so.0.3 (Hurd libc) and no libc.so.6 (Linux libc -
-            ;; the cross2 failure signature).  Fails the build early.
+            ;; Prove the target libraries resolve BEFORE the long
+            ;; hadrian build.  Three-line C program, linked with the
+            ;; cross gcc against the Hurd gmp/ffi/ncurses through
+            ;; CROSS_* only; NEEDED must list libc.so.0.3 (Hurd
+            ;; libc) and no libc.so.6 (Linux libc - the wrong-library
+            ;; leak signature).  Fails the build early.
             (add-after 'scrub-search-paths 'target-link-check
               (lambda* (#:key inputs #:allow-other-keys)
                 (define (program name)
