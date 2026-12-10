@@ -200,9 +200,19 @@
                                 #+(file-append %hurd-ncurses
                                                "/include"))))
                 (define (dedupe ls)
-                  (fold-right (lambda (x acc)
-                                (if (member x acc) acc (cons x acc)))
-                              '() ls))
+                  ;; Plain Guile recursion, not SRFI-1 fold-right:
+                  ;; the phases compile in the builder's own module
+                  ;; environment, where srfi-1 is NOT imported just
+                  ;; because #:modules lists it (cross4 died here:
+                  ;; "Unbound variable: fold-right").
+                  (let loop ((xs ls) (seen '()) (out '()))
+                    (cond
+                     ((null? xs) (reverse out))
+                     ((member (car xs) seen)
+                      (loop (cdr xs) seen out))
+                     (else (loop (cdr xs)
+                                 (cons (car xs) seen)
+                                 (cons (car xs) out))))))
                 (define (host-only var)
                   (setenv var (string-join
                                (filter (lambda (d)
