@@ -10,5 +10,7 @@
 
 (operating-system
   (inherit %os)
-  (packages (cons hurd-haskell-probe
-                  (operating-system-packages %os))))
+  (packages (append (list hurd-haskell-probe
+                          vm-limit-launcher
+                          hurd-vm-limits-check)
+                    (operating-system-packages %os))))

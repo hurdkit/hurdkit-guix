@@ -40,7 +40,10 @@
         (local-file (hurdkit-patch "ghc-linklm.patch"))
         ;; hurdkit-guix's own (not Debian's): the cross build's RTS
         ;; configure rejects the derived "x86_64-hurd" host string.
-        (local-file (hurdkit-patch "ghc-config-sub-hurd.patch"))))
+        (local-file (hurdkit-patch "ghc-config-sub-hurd.patch"))
+        ;; hurdkit-guix's own: no madvise on the Hurd (ENOSYS), so
+        ;; the RTS must not print "unable to decommit memory".
+        (local-file (hurdkit-patch "ghc-madvise-enosys.patch"))))
 
 ;; The cross toolchain for the target, from goonix's cross-base: programs
 ;; named x86_64-pc-gnu-gcc, -ld, -ar, -nm, ... on PATH in the build.
@@ -57,10 +60,12 @@
 ;; cross GHC): Hurd builds of gmp, libffi and ncurses, following
 ;; nixpkgs' cross GHC (common-hadrian.nix: targetLibs from
 ;; targetPackages; --with-ffi-*/--with-curses-* name the target
-;; builds; --with-gmp-* passed only when host == target, i.e. never
-;; here, which also keeps configure's host-side ghc-toolchain test
-;; link free of Hurd gmp).  These are store paths for gexp splicing
-;; and for the CROSS_* search paths in the phases below, not inputs
+;; builds; --with-gmp-* names the Hurd gmp too, so the installed
+;; ghc-bignum package conf carries the target libgmp dir itself:
+;; FP_GMP only substitutes the flags into the target configure and
+;; no host-side test links gmp).  These are store paths for gexp
+;; splicing and for the CROSS_* search paths in the phases below,
+;; not inputs
 ;; of this native package: as inputs their lib/include dirs would
 ;; land in the host gcc's LIBRARY_PATH/C_INCLUDE_PATH (set-paths runs
 ;; over `inputs', and for a native package the cross toolchain IS an
@@ -811,3 +816,64 @@ Template Haskell.")
 threaded runtime facilities the goonix Haskell daemon needs on
 GNU/Hurd.  Built with the cross GHC; the output is a Hurd binary.")
     (license license:gpl3+)))
+
+;; Cross-compile one C file with the Hurd cross gcc.  The Mach
+;; headers (mach/mach_types.h) live in the cross libc's propagated
+;; hurd-core-headers, found through the inputs.
+(define (hurd-cross-c-program name source-file)
+  (package
+    (name name)
+    (version "0.1")
+    (source (local-file source-file (string-append name ".c")))
+    (build-system gnu-build-system)
+    (arguments
+     (list #:tests? #f
+           #:phases
+           #~(modify-phases %standard-phases
+               (delete 'configure)
+               (replace 'build
+                 (lambda* (#:key inputs native-inputs
+                           #:allow-other-keys)
+                   (let* ((gcc (search-input-file
+                                (or native-inputs inputs)
+                                "bin/x86_64-pc-gnu-gcc"))
+                          (mach-types (search-input-file
+                                       (or native-inputs inputs)
+                                       "include/mach/mach_types.h"))
+                          (minc (dirname (dirname mach-types))))
+                     (invoke gcc "-O2" "-Wall" "-Wextra"
+                             (string-append "-I" minc)
+                             "-o" #$name
+                             (string-append #$name ".c")
+                             "-lmachuser" "-lhurduser"))))
+               (replace 'install
+                 (lambda* (#:key outputs #:allow-other-keys)
+                   (let ((bin (string-append (assoc-ref outputs "out")
+                                             "/bin")))
+                     (mkdir-p bin)
+                     (install-file #$name bin)))))))
+    (native-inputs (list %hurd-cross-gcc %hurd-cross-libc))
+    (supported-systems '("x86_64-linux"))
+    (home-page "https://github.com/hurdkit/hurdkit-guix")
+    (synopsis (string-append "Hurd cross-compiled program: " name))
+    (description "See the source file for what this program does.
+Built with the cross gcc; the output is a Hurd binary.")
+    (license license:gpl3+)))
+
+;; Raises the Mach per-task VM size limit (and RLIMIT_AS to the
+;; same value), then execs its arguments.  The goonix Haskell
+;; daemon runs through this on the Hurd: GNU Mach caps a task's
+;; committed address space at the physical memory size, and the
+;; GHC runtime's heap reservation (2/3 of RLIMIT_AS) plus thread
+;; stacks exceed that on a small guest.
+(define-public vm-limit-launcher
+  (hurd-cross-c-program
+   "vm-limit-launcher"
+   (hurdkit-file "guix" "compat" "vm-limit-launcher.c")))
+
+;; Prints the Mach size limit and RLIMIT_AS, then tries to
+;; reserve 3 GiB (more than a small guest's RAM).
+(define-public hurd-vm-limits-check
+  (hurd-cross-c-program
+   "hurd-vm-limits-check"
+   (hurdkit-file "tests" "hurd-haskell" "limits-check.c")))

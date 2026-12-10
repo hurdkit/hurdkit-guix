@@ -95,6 +95,15 @@ guix-reset-state:
 guix-screenshot:
 	@$(GUIX_VM) screenshot
 
+# --- The Haskell probe guest (guix/hurd64-haskell-probe.scm): builds
+# the image, boots it and runs the runtime probe under the VM-limit
+# launcher. ---
+
+.PHONY: haskell-probe-check
+
+haskell-probe-check:
+	@bash scripts/haskell_probe_check.sh
+
 # --- The niri platform guest (guix/hurd64-platform.scm) and its tests. ---
 
 .PHONY: stage1-check
