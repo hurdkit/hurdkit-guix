@@ -1,4 +1,4 @@
-/* Stage HS-9 stage-3b reproducer: does madvise() work on this system?
+/* Reproducer: does madvise() work on this system?
  *
  * GHC's RTS (rts/posix/OSMem.c, osDecommitMemory) calls
  * madvise(addr, size, MADV_FREE) first and madvise(addr, size,

@@ -3,13 +3,13 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE StrictData #-}
 
--- | Runtime probe for a threaded Haskell program on GNU/Hurd (stage HS-9).
+-- | Runtime probe for a threaded Haskell program on GNU/Hurd.
 --
 -- Each check runs under its own timeout and prints exactly one line
 --   PROBE <name> PASS|FAIL <detail>
 -- The process exits non-zero if any check fails or times out.
 --
--- Checks (brief stage 2): threads under +RTS -N2 exchanging through MVar;
+-- Checks: threads under +RTS -N2 exchanging through MVar;
 -- threadDelay and a registerDelay timeout; STM atomically/retry between two
 -- threads; threadWaitRead on a socketpair through the I/O manager; a child
 -- process with pipes and an exit code, and several children waited on at
