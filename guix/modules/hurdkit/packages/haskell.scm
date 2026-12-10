@@ -270,7 +270,14 @@
             ;; cross gcc against the Hurd gmp/ffi/ncurses through
             ;; CROSS_* only; NEEDED must list libc.so.0.3 (Hurd
             ;; libc) and no libc.so.6 (Linux libc - the wrong-library
-            ;; leak signature).  Fails the build early.
+            ;; leak signature).  Two compile probes pin the include
+            ;; search paths: a C file including <stdatomic.h> (must
+            ;; find gcc's fixed header, not libstdc++'s under
+            ;; include/c++/ - putting the cross gcc's own include
+            ;; dir on CROSS_C_INCLUDE_PATH breaks exactly this),
+            ;; and a C++ file including <atomic> (must find
+            ;; libstdc++ through the cross g++'s built-in
+            ;; gxx-include-dir).  Fails the build in seconds.
             (add-after 'scrub-search-paths 'target-link-check
               (lambda* (#:key inputs #:allow-other-keys)
                 (define (program name)
@@ -281,6 +288,20 @@
                   (lambda (p)
                     (display "#include <gmp.h>\n" p)
                     (display "int main(void){return (int)mpz_sizeinbase(0,2);}\n" p)))
+                (call-with-output-file "tl-atomic.c"
+                  (lambda (p)
+                    (display "#include <stdatomic.h>\n" p)
+                    (display "int main(void){atomic_int x; return (int)x;}\n" p)))
+                (call-with-output-file "tl-atomic.cc"
+                  (lambda (p)
+                    (display "#include <atomic>\n" p)
+                    (display "int main(){std::atomic<int> x; return x.load();}\n" p)))
+                (invoke (program "gcc") "-c" "tl-atomic.c"
+                        "-o" "tl-atomic-c.o")
+                (format #t "TARGETLINK C stdatomic.h OK~%")
+                (invoke (program "g++") "-c" "tl-atomic.cc"
+                        "-o" "tl-atomic-cpp.o")
+                (format #t "TARGETLINK C++ atomic OK~%")
                 (invoke (program "gcc") "-o" "tl-probe" "tl-main.c"
                         "-lgmp" "-lffi" "-lncurses")
                 ;; NOTE: (with-output-to-string (invoke ...)) captures
