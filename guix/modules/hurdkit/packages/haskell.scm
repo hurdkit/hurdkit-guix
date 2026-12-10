@@ -603,10 +603,21 @@
 
     ;; Host libraries of the stage-1 compiler itself (native, as in
     ;; ghc-9.10): bash-minimal, gmp, ncurses, libffi.  The Hurd builds
-    ;; above are NOT inputs: they are reached only through gexp
-    ;; splices (configure flags, CROSS_* paths), so their dirs never
-    ;; enter the host search paths (see scrub-search-paths).
+    ;; above are NOT inputs of this package: they are reached through
+    ;; gexp splices (configure flags, CROSS_* paths), so their dirs
+    ;; never enter this build's host search paths (see
+    ;; scrub-search-paths).
     (inputs (list bash-minimal gmp ncurses libffi))
+    ;; Target libraries are propagated: a consumer linking target
+    ;; code with this compiler needs the Hurd gmp/libffi/ncurses on
+    ;; its library search path (the configure flags drop
+    ;; --with-gmp-* when cross, so nothing in the installed settings
+    ;; names the gmp directory; nixpkgs carries the same libraries
+    ;; on the cross compiler's own search path via depsTargetTarget).
+    ;; Propagation puts their lib dirs in every consumer's
+    ;; LIBRARY_PATH through the standard set-paths phase, with no
+    ;; consumer-side PATH or input fiddling.
+    (propagated-inputs (list %hurd-gmp %hurd-libffi %hurd-ncurses))
     ;; The cross toolchain on PATH: x86_64-pc-gnu-gcc/-ld/-ar/-nm and
     ;; the cross libc headers/libraries, from (gnu packages cross-base).
     (native-inputs
