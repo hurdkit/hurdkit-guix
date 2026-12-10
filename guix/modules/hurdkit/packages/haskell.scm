@@ -416,12 +416,21 @@
                           (string-append "--target="
                                          #$%hurd-triplet))
                   (invoke "make" "install")
-                  (invoke "sh" "-c"
-                          (string-append "grep -E 'C compiler command|"
-                                         "C++ compiler command|ld command|"
-                                         "ar command|ranlib command' "
-                                         (assoc-ref outputs "out")
-                                         "/lib/ghc-*/lib/settings")))))))))
+                  ;; Diagnostic only: print what the installed
+                  ;; settings name for the toolchain.  A cross
+                  ;; compiler's lib dir carries the target prefix
+                  ;; (lib/<triplet>-ghc-<version>/lib/settings), so
+                  ;; glob *ghc-*; and never let the print fail the
+                  ;; phase after a successful make install.
+                  (system* "sh" "-c"
+                           (string-append "for f in "
+                                          (assoc-ref outputs "out")
+                                          "/lib/*ghc-*/lib/settings; do "
+                                          "echo \"SETTINGS-FILE $f\"; "
+                                          "grep -E 'C compiler command|"
+                                          "C++ compiler command|ld command|"
+                                          "ar command|ranlib command' "
+                                          "\"$f\" || true; done")))))))))
     ;; Host libraries of the stage-1 compiler itself (native, as in
     ;; ghc-9.10): bash-minimal, gmp, ncurses, libffi.  The Hurd builds
     ;; above are NOT inputs: they are reached only through gexp
