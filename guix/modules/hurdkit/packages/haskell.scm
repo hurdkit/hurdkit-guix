@@ -784,9 +784,16 @@ Template Haskell.")
            #~(modify-phases %standard-phases
                (delete 'configure)
                (replace 'build
-                 (lambda* (#:key inputs #:allow-other-keys)
+                 (lambda* (#:key inputs native-inputs
+                           #:allow-other-keys)
+                   ;; In a cross (OS image) build gnu-build-system
+                   ;; passes the host tools as native-inputs and
+                   ;; inputs holds only target inputs; in a native
+                   ;; build native-inputs is #f and inputs holds
+                   ;; everything.  The compiler is a native-input.
                    (invoke (search-input-file
-                            inputs "bin/x86_64-pc-gnu-ghc")
+                            (or native-inputs inputs)
+                            "bin/x86_64-pc-gnu-ghc")
                            "-threaded" "-rtsopts" "-with-rtsopts=-N"
                            "-O2" "-o" "HurdProbe"
                            "HurdProbe.hs" "probe.c")))
