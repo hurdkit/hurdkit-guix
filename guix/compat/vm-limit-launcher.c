@@ -50,6 +50,8 @@ static int parse_limit(const char *s, unsigned long long *out)
         default: return -1;
         }
     }
+    if (v == 0 || v > ~0ULL / mult)
+        return -1;              /* zero, or the multiply overflows */
     *out = v * mult;
     return 0;
 }
@@ -85,8 +87,11 @@ int main(int argc, char **argv)
                     (int)kr);
             return 1;
         }
+        /* Raise only: never lower the max either. */
+        vm_size_t new_max = limit > (unsigned long long)max
+                            ? (vm_size_t)limit : max;
         kr = vm_set_size_limit(host_priv, mach_task_self(),
-                               (vm_size_t)limit, (vm_size_t)limit);
+                               (vm_size_t)limit, new_max);
         if (kr != KERN_SUCCESS) {
             fprintf(stderr,
                     "vm-limit-launcher: vm_set_size_limit(%llu) kr=%d\n",
@@ -95,13 +100,23 @@ int main(int argc, char **argv)
         }
     }
 
-    /* RLIMIT_AS to the same value, so consumers that size
-     * reservations from it (the GHC runtime reserves 2/3 of
-     * RLIMIT_AS) work against the real limit. */
-    struct rlimit rl = { (rlim_t)limit, (rlim_t)limit };
-    if (setrlimit(RLIMIT_AS, &rl) != 0) {
-        perror("vm-limit-launcher: setrlimit(RLIMIT_AS)");
+    /* RLIMIT_AS up to the same value (raise only), so consumers
+     * that size reservations from it (the GHC runtime reserves
+     * 2/3 of RLIMIT_AS) work against the real limit. */
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_AS, &rl) != 0) {
+        perror("vm-limit-launcher: getrlimit(RLIMIT_AS)");
         return 1;
+    }
+    if (rl.rlim_cur < (rlim_t)limit || rl.rlim_max < (rlim_t)limit) {
+        if (rl.rlim_cur < (rlim_t)limit)
+            rl.rlim_cur = (rlim_t)limit;
+        if (rl.rlim_max < (rlim_t)limit)
+            rl.rlim_max = (rlim_t)limit;
+        if (setrlimit(RLIMIT_AS, &rl) != 0) {
+            perror("vm-limit-launcher: setrlimit(RLIMIT_AS)");
+            return 1;
+        }
     }
 
     execvp(argv[2], &argv[2]);

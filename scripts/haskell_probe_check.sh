@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Gate for the Hurd Haskell runtime probe: build the
 # hurd64-haskell-probe guest image, boot it, and run HurdProbe
-# under the VM-limit launcher.  The launcher raises the Mach
-# per-task VM size limit (default: the guest's RAM) before exec;
-# without it the runtime's heap reservation plus thread stacks
-# exceed the limit at higher capability counts.  The last run is
-# the negative control: the same -N4 run without the launcher,
-# expected to fail on the standard guest.
+# under the VM-limit launcher.  GNU Mach's default per-task VM
+# size limit is the guest's RAM; the launcher raises it (the
+# gate's limit defaults to 8G, HASKELL_PROBE_LAUNCHER_LIMIT)
+# before exec, because without the raise the runtime's heap
+# reservation plus thread stacks exceed the default at higher
+# capability counts.  The last run is the negative control: the
+# same -N4 run without the launcher, expected to fail on the
+# standard guest.
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export GUIX_DIR="${GUIX_DIR:-$ROOT/img/guix-haskell-probe}"
