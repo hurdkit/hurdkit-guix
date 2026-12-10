@@ -1,0 +1,36 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed GPL-3.0-or-later, like GHC itself.
+# osMem: treat ENOSYS from madvise like EINVAL in osDecommitMemory
+# (rts/posix/OSMem.c).  The Hurd has no madvise: every call fails
+# with ENOSYS, and the RTS printed "unable to decommit memory" for
+# every GHC-built program at exit (and the compiler itself at link
+# time).  ENOSYS means "this system cannot decommit"; there is
+# nothing to fall through to, so return quietly, leaving the range
+# reserved.  EINVAL keeps its meaning (advice not supported for
+# this range: fall through from MADV_FREE to MADV_DONTNEED).
+#
+Index: ghc-9.10.2/rts/posix/OSMem.c
+===================================================================
+--- a/rts/posix/OSMem.c
++++ b/rts/posix/OSMem.c
+@@ -682,7 +682,11 @@
+         // built on may differ from the kernel we are now running on.
+         r = madvise(at, size, MADV_FREE);
+         if(r < 0) {
+-            if (errno == EINVAL) {
++            if (errno == ENOSYS) {
++                // No madvise on this system (e.g. GNU/Hurd);
++                // nothing can be decommitted, return quietly.
++                return;
++            } else if (errno == EINVAL) {
+                 // Perhaps the system doesn't support MADV_FREE; fall-through and
+                 // try MADV_DONTNEED.
+             } else {
+@@ -695,7 +699,7 @@
+ #endif
+ 
+     r = madvise(at, size, MADV_DONTNEED);
+-    if(r < 0)
++    if(r < 0 && errno != ENOSYS)
+         sysErrorBelch("unable to decommit memory");
+ }

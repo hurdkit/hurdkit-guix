@@ -1,0 +1,5 @@
+# Build output from compiling the probe by hand (gate.sh and the
+# package build use their own output directories).
+HurdProbe.hi
+HurdProbe.o
+probe.o

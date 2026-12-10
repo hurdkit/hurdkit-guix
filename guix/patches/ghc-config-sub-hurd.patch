@@ -1,0 +1,52 @@
+# hurdkit-guix patch for GHC 9.10: teach the in-tree config.sub
+# the Hurd OS name.
+#
+# Hadrian derives the RTS configure host string from the target
+# triplet by encoding arch and OS ("x86_64-hurd" for
+# x86_64-pc-gnu), and rts/configure validates it through the
+# in-tree config.sub, which does not recognize bare OS "hurd"
+# (the kernel-OS lists know linux-* and *-gnu* forms only).
+# Debian's native hurd-amd64 build never hits this: its
+# --build/--host are full triplets that canonicalize directly.
+# A cross build from x86_64-linux to x86_64-pc-gnu does.
+#
+# Canonicalize an arch-hurd pair to arch-pc-gnu, the same
+# canonical form config.sub already produces for arch-gnu.
+# The tree carries two copies of config.sub (the root one and
+# libraries/unix's own, byte-identical); patch both.
+# config.sub is GPL-3.0-or-later with the Autoconf exception;
+# this patch follows config.sub's license.  (GHC itself is
+# BSD-3-Clause.)
+#
+--- a/config.sub
++++ b/config.sub
+@@ -172,6 +172,13 @@
+ 				# Second component is usually, but not always the OS
+ 				case $field2 in
+ 					# Prevent following clause from handling this valid os
++					hurd*)
++						# Hadrian encodes the x86_64-pc-gnu target
++						# as arch-hurd; canonicalize to the triplet
++						# form config.sub already accepts.
++						basic_machine=$field1-pc
++						basic_os=gnu
++						;;
+ 					sun*os*)
+ 						basic_machine=$field1
+ 						basic_os=$field2
+--- a/libraries/unix/config.sub
++++ b/libraries/unix/config.sub
+@@ -172,6 +172,13 @@
+ 				# Second component is usually, but not always the OS
+ 				case $field2 in
+ 					# Prevent following clause from handling this valid os
++					hurd*)
++						# Hadrian encodes the x86_64-pc-gnu target
++						# as arch-hurd; canonicalize to the triplet
++						# form config.sub already accepts.
++						basic_machine=$field1-pc
++						basic_os=gnu
++						;;
+ 					sun*os*)
+ 						basic_machine=$field1
+ 						basic_os=$field2
