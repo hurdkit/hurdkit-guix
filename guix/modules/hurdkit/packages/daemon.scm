@@ -69,15 +69,9 @@
   (package
     (name "goonix-hurd-haskell-daemon")
     (version (package-version %goonix))
-    ;; The daemon sources at the pinned goonix commit, brought to the
-    ;; daemon branch's tree by patches/goonix-haskell-daemon-hurd.patch:
-    ;; the branch's daemon changes are not in the pin yet.  Drop the
-    ;; patch (and this note) when the pin moves to a commit that has them.
-    (source (origin
-              (inherit (package-source %goonix))
-              (patches (list (local-file
-                              (hurdkit-patch
-                               "goonix-haskell-daemon-hurd.patch"))))))
+    ;; The daemon sources at the pinned goonix commit (the pin carries
+    ;; the daemon branch: HS-9 stage 4 moved it to 077d890).
+    (source (package-source %goonix))
     (build-system gnu-build-system)
     (arguments
      (list #:tests? #f
