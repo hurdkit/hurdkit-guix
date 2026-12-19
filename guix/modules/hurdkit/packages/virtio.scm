@@ -138,7 +138,7 @@ compiles the libbpf of Hurdkit's Hurd in.")
     (license license:gpl3+)))
 
 ;; The 9P2000.L client translator that mounts a virtio-9p share.
-(define %9pfs-commit "86dbe7fae29a601737a34bb002c4a349b4ca5c59")
+(define %9pfs-commit "b484d0709eeb69529d88af3452dd13b3bd66e987")
 
 (define-public hurd-9pfs
   (package
@@ -152,7 +152,7 @@ compiles the libbpf of Hurdkit's Hurd in.")
              (commit %9pfs-commit)))
        (file-name (git-file-name "9pfs" version))
        (sha256
-        (base32 "0045i1vkfhv1a98453a4dsrff6vrfzx2gb7wp2p7806ibbp5s2zn"))))
+        (base32 "0njvlkhhcqcm9di82vjf0sbxwi4fagp6m50l74zczh84dqqicx1l"))))
     (build-system gnu-build-system)
     (arguments
      (list
