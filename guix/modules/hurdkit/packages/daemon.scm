@@ -70,7 +70,7 @@
     (name "goonix-hurd-haskell-daemon")
     (version (package-version %goonix))
     ;; The daemon sources at the pinned goonix commit (the pin carries
-    ;; the daemon branch: HS-9 stage 4 moved it to 077d890).
+    ;; the daemon-hurd branch: the goonix branch plus the Hurd daemon).
     (source (package-source %goonix))
     (build-system gnu-build-system)
     (arguments
