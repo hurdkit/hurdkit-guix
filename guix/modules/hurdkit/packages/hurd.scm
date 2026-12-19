@@ -11,7 +11,7 @@
 ;; Guix needs fixed commits and hashes: these two are pins of this module
 ;; alone, moved forward by hand (commit and base32 hash together).
 (define %gnumach-hurdkit-commit "054e8e74a721d77cfc4cb0430d8b3ebf731524d1")
-(define %hurd-hurdkit-commit "b68cb238342ed2fb64c969dc9310a1b78bfedad2")
+(define %hurd-hurdkit-commit "397302074166ce2eab77b3de7414ab42fd7ed25e")
 
 (define-public gnumach-hurdkit
   (package
@@ -64,7 +64,7 @@
              (commit %hurd-hurdkit-commit)))
        (file-name (git-file-name "hurd-hurdkit" version))
        (sha256
-        (base32 "0yqh8vjnq3zr13nyd6b7cx8ay99n0w71lzil62lcsx3y8pcv6p1x"))
+        (base32 "1w9cgn2byn5jsmabwf0p3n509g4ivnv7ffax5c8vg7jy7nf86hbz"))
        (patches
         (append (search-patches "hurd-refcounts-assert.patch")
                 (map hurdkit-patch
