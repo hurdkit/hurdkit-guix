@@ -10,7 +10,7 @@
 ;; Both come from the "hurdkit" branch of Hurdkit's copy of the project.
 ;; Guix needs fixed commits and hashes: these two are pins of this module
 ;; alone, moved forward by hand (commit and base32 hash together).
-(define %gnumach-hurdkit-commit "ec0cb1a31f5335a73552189bf6b4cb238d88a76e")
+(define %gnumach-hurdkit-commit "054e8e74a721d77cfc4cb0430d8b3ebf731524d1")
 (define %hurd-hurdkit-commit "b68cb238342ed2fb64c969dc9310a1b78bfedad2")
 
 (define-public gnumach-hurdkit
@@ -26,7 +26,7 @@
              (commit %gnumach-hurdkit-commit)))
        (file-name (git-file-name "gnumach-hurdkit" version))
        (sha256
-        (base32 "0lav4c8yrlz4v1fzhqxa18fm32l8fkz03dnc3dp7phmg1xgvl2hs"))))
+        (base32 "0li5rm19cx1r38vhqfn7bjgg2i9z88hbmnlh6f30x4775zv43a0a"))))
     (synopsis "GNU Mach from Hurdkit's branch, at a pinned commit")))
 
 ;; The same source built for several processors. The number is a
