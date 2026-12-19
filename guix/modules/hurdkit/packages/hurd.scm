@@ -5,7 +5,8 @@
   #:use-module (guix git-download)
   #:use-module (guix packages)
   #:use-module (guix utils)
-  #:use-module (hurdkit utils))
+  #:use-module (hurdkit utils)
+  #:use-module (srfi srfi-1))
 
 ;; Both come from the "hurdkit" branch of Hurdkit's copy of the project.
 ;; Guix needs fixed commits and hashes: these two are pins of this module
@@ -26,7 +27,15 @@
              (commit %gnumach-hurdkit-commit)))
        (file-name (git-file-name "gnumach-hurdkit" version))
        (sha256
-        (base32 "04hcmkbl3x9mfp3bi8hnabg2lg24y7h4ssdm3zjlgmjxwa7pw3ss"))))
+        (base32 "04hcmkbl3x9mfp3bi8hnabg2lg24y7h4ssdm3zjlgmjxwa7pw3ss"))
+       ;; This branch already has the upstream i386_set_ldt ACC_CALL_GATE
+       ;; fix (4859d6ef), which Guix also applies as a patch; drop that one
+       ;; backport only and keep the other inherited patches.
+       (patches
+        (remove (lambda (patch)
+                  (string=? (basename patch)
+                            "gnumach-dont-accept-ACC_CALL_GATE.patch"))
+                (origin-patches (package-source gnumach))))))
     (synopsis "GNU Mach from Hurdkit's branch, at a pinned commit")))
 
 ;; The same source built for several processors. The number is a
