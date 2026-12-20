@@ -15,7 +15,14 @@
 -- process with pipes and an exit code, and several children waited on at
 -- once; a signal handler via installHandler/raiseSignal; monotonic time; an
 -- fcntl record lock taken by one process and refused to a second; allocation
--- of a few hundred MB across two capabilities with major GCs.
+-- of a few hundred MB across two capabilities with major GCs; the number of
+-- capabilities the runtime actually created (against PROBE_EXPECT_CAPS
+-- when the harness set it); simultaneous bound OS threads (forkOS) each
+-- on a valid capability; STM updates from several threads contending on
+-- one TVar; System.Timeout on a stuck action and on one that completes,
+-- including the killed action's own cleanup; cancellation of a thread
+-- blocked in threadWaitRead and reuse of the descriptor afterwards; a
+-- weak-pointer finalizer that runs only after garbage collection.
 --
 -- Boot libraries only (base, bytestring, containers, directory, unix,
 -- process, stm, time) plus a three-function C helper (socketpair,
@@ -27,41 +34,60 @@ module Main (main) where
 
 import Control.Concurrent
   ( forkIO
+  , forkOS
+  , getNumCapabilities
+  , isCurrentThreadBound
+  , killThread
+  , myThreadId
   , newEmptyMVar
   , putMVar
+  , readMVar
   , takeMVar
+  , threadCapability
   , threadDelay
   , threadWaitRead
   )
 import Control.Concurrent.STM
   ( atomically
+  , modifyTVar'
   , newTVarIO
   , readTVar
+  , readTVarIO
   , registerDelay
   , retry
   , writeTVar
   )
-import Control.Exception (SomeException, bracket, try)
+import Control.Exception (SomeException, bracket, finally, try)
 import Control.Monad (forM_, when)
-import Data.IORef (newIORef, readIORef, writeIORef)
+import Data.IORef
+  ( IORef
+  , atomicModifyIORef'
+  , mkWeakIORef
+  , newIORef
+  , readIORef
+  , writeIORef
+  )
+import Data.Maybe (isNothing)
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
 import Foreign.C.String (CString, withCString)
 import Foreign.C.Types (CInt (..), CLong (..))
 import Foreign.Marshal.Array (allocaArray)
 import Foreign.Ptr (Ptr)
 import Foreign.Storable (peekElemOff)
-import System.Environment (getArgs, getExecutablePath)
+import System.Environment (getArgs, getExecutablePath, lookupEnv)
 import System.Exit (ExitCode (..), exitWith)
 import System.IO (hFlush, stdout)
 import System.Directory (getTemporaryDirectory)
+import System.Mem (performMajorGC)
+import System.Mem.Weak (Weak, deRefWeak)
 import System.Posix.IO.ByteString (closeFd, fdRead, fdWrite)
 import System.Posix.Process (getProcessID)
 import System.Posix.Signals (Handler (..), installHandler, raiseSignal, sigUSR1)
 import System.Posix.Types (Fd (..))
+import System.Timeout (timeout)
+import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C8
 import System.Process (readProcessWithExitCode)
-import System.Mem (performMajorGC)
-import qualified Data.ByteString as B
 
 -- | C helpers in probe.c.
 foreign import ccall unsafe "probe_socketpair" c_socketpair :: Ptr CInt -> IO CInt
@@ -103,6 +129,21 @@ withTimeout seconds action = do
 expect :: Bool -> String -> String -> Verdict
 expect True detail _ = Pass detail
 expect False _ detail = Fail detail
+
+-- | Poll a condition every 10 ms until it holds or the budget (milliseconds)
+-- runs out.
+waitUntil :: Int -> IO Bool -> IO Bool
+waitUntil ms cond = go (max 1 (ms `div` 10))
+  where
+    go :: Int -> IO Bool
+    go 0 = cond
+    go n = do
+      ok <- cond
+      if ok
+        then pure True
+        else do
+          threadDelay 10000
+          go (n - 1)
 
 -- 1. Threads under -N2 exchanging through MVar.
 checkThreads :: IO Verdict
@@ -271,6 +312,201 @@ checkAlloc = do
       ok = all (\(t, _) -> t == want) rs
   pure (expect ok ("held-bytes=" ++ show (map fst rs)) ("held-bytes=" ++ show (map fst rs)))
 
+-- 10. Capabilities the runtime actually created.  With PROBE_EXPECT_CAPS=N
+--     (the harness knows the -N it passed) the count must equal N; the
+--     main thread's capability must be a valid index.
+checkCaps :: IO Verdict
+checkCaps = do
+  n <- getNumCapabilities
+  expectEnv <- lookupEnv "PROBE_EXPECT_CAPS"
+  tid <- myThreadId
+  (cap, locked) <- threadCapability tid
+  let parsed :: Maybe Int
+      parsed = case expectEnv of
+        Nothing -> Nothing
+        Just s -> case reads s of
+          [(k, "")] -> Just k
+          _ -> Nothing
+      envOk = case expectEnv of
+        Nothing -> True
+        Just _ -> parsed == Just n
+      rangeOk = n >= 1 && cap >= 0 && cap < n
+  pure
+    (expect
+       (rangeOk && envOk)
+       ("capabilities=" ++ show n ++ " main-cap=" ++ show cap ++ " locked=" ++ show locked
+         ++ " expected=" ++ maybe "none" show expectEnv)
+       ("capabilities=" ++ show n ++ " main-cap=" ++ show cap
+         ++ " env=" ++ show expectEnv))
+
+-- 11. Simultaneous bound OS threads: N forkOS workers, released together
+--     by one gate, each is a bound thread (isCurrentThreadBound), increments
+--     one shared counter with an atomic read-modify-write and reports the
+--     capability it ran on.
+checkBound :: IO Verdict
+checkBound = do
+  k <- getNumCapabilities
+  let workers = max 2 k
+      iters = 20000 :: Int
+  gate <- newEmptyMVar
+  done <- mapM (\_ -> newEmptyMVar) [1 .. workers]
+  counter <- newIORef (0 :: Int)
+  started <- newIORef (0 :: Int)
+  capsSeen <- newIORef ([] :: [Int])
+  boundSeen <- newIORef ([] :: [Bool])
+  forM_ done $ \d -> do
+    _ <- forkOS $ do
+      tid <- myThreadId
+      (cap, _locked) <- threadCapability tid
+      bound <- isCurrentThreadBound
+      atomicModifyIORef' capsSeen (\xs -> (cap : xs, ()))
+      atomicModifyIORef' boundSeen (\xs -> (bound : xs, ()))
+      atomicModifyIORef' started (\x -> (x + 1, ()))
+      readMVar gate
+      let loop :: Int -> IO ()
+          loop 0 = pure ()
+          loop m = do
+            atomicModifyIORef' counter (\x -> (x + 1, ()))
+            loop (m - 1)
+      loop iters
+      putMVar d ()
+    pure ()
+  allStarted <- waitUntil 10000 (do s <- readIORef started; pure (s == workers))
+  putMVar gate ()
+  mapM_ takeMVar done
+  total <- readIORef counter
+  caps <- readIORef capsSeen
+  bounds <- readIORef boundSeen
+  let capsOk = length caps == workers && all (\c -> c >= 0 && c < k) caps
+      boundOk = length bounds == workers && and bounds
+  pure
+    (expect
+       (allStarted && total == workers * iters && capsOk && boundOk)
+       ("bound-workers=" ++ show workers ++ " increments=" ++ show total
+         ++ " caps=" ++ show caps ++ " bound=" ++ show (length (filter id bounds))
+         ++ "/" ++ show workers)
+       ("started=" ++ show allStarted ++ " total=" ++ show total
+         ++ " wanted=" ++ show (workers * iters) ++ " caps=" ++ show caps
+         ++ " bound=" ++ show bounds))
+
+-- 12. STM under contention: several threads add to one TVar, then a
+--     retrying reader observes the final value.
+checkStmContention :: IO Verdict
+checkStmContention = do
+  k <- getNumCapabilities
+  let workers = max 2 (k * 2)
+      iters = 50000 :: Int
+      want = workers * iters
+  tv <- newTVarIO (0 :: Int)
+  dones <- mapM (\_ -> newEmptyMVar) [1 .. workers]
+  forM_ dones $ \d -> do
+    _ <- forkIO $ do
+      let loop :: Int -> IO ()
+          loop 0 = pure ()
+          loop m = do
+            atomically (modifyTVar' tv (+ 1))
+            loop (m - 1)
+      loop iters
+      putMVar d ()
+    pure ()
+  mapM_ takeMVar dones
+  total <- readTVarIO tv
+  seen <- atomically $ do
+    v <- readTVar tv
+    if v >= want then pure v else retry
+  pure
+    (expect
+       (total == want && seen == want)
+       ("stm-workers=" ++ show workers ++ " total=" ++ show total)
+       ("workers=" ++ show workers ++ " total=" ++ show total ++ " seen=" ++ show seen ++ " want=" ++ show want))
+
+-- 13. System.Timeout: a stuck action returns Nothing promptly, a quick one
+--     returns Just, and the timed-out action is interrupted so its own
+--     cleanup (finally) runs.
+checkTimeout :: IO Verdict
+checkTimeout = do
+  t0 <- c_monotonic
+  r1 <- timeout 150000 (threadDelay 5000000)
+  t1 <- c_monotonic
+  r2 <- timeout 5000000 (pure (42 :: Int))
+  flag <- newIORef False
+  r3 <- timeout 150000 ((threadDelay 10000000) `finally` writeIORef flag True)
+  let waitedMs = (t1 - t0) `div` 1000000
+  cleaned <- waitUntil 3000 (readIORef flag)
+  pure
+    (expect
+       (isNothing r1 && r2 == Just 42 && isNothing r3 && cleaned && waitedMs < 3000)
+       ("timeout-ms=" ++ show waitedMs ++ " quick=" ++ show r2 ++ " cancelled-cleanup=" ++ show cleaned)
+       ("timeout-result=" ++ show (isNothing r1) ++ " quick=" ++ show r2
+         ++ " killed=" ++ show (isNothing r3) ++ " cleanup=" ++ show cleaned
+         ++ " waited-ms=" ++ show waitedMs))
+
+-- 14. Cancelling a thread blocked in threadWaitRead: the blocked waiter
+--     must leave the I/O manager and run its cleanup, after which the
+--     descriptor still carries data.
+checkIoCancel :: IO Verdict
+checkIoCancel =
+  bracket
+    ( allocaArray 2 $ \p -> do
+        rc <- c_socketpair p
+        if rc /= 0
+          then pure (Fd (-1), Fd (-1))
+          else do
+            a <- peekElemOff p 0
+            b <- peekElemOff p 1
+            pure (Fd a, Fd b)
+    )
+    (\(a, b) -> when (a /= Fd (-1)) (closeFd a >> closeFd b))
+    $ \(a, b) ->
+      if a == Fd (-1)
+        then pure (Fail "socketpair-failed")
+        else do
+          exited <- newIORef False
+          tid <- forkIO $ (threadWaitRead a) `finally` writeIORef exited True
+          threadDelay 100000 -- let it block in the I/O manager
+          killThread tid
+          gone <- waitUntil 3000 (readIORef exited)
+          performMajorGC
+          _ <- fdWrite b (C8.pack "after-cancel")
+          chunk <- fdRead a 64
+          pure
+            (expect
+               (gone && chunk == C8.pack "after-cancel")
+               ("cancelled-waiter-exited=" ++ show gone)
+               ("exited=" ++ show gone ++ " read=" ++ show (C8.unpack chunk)))
+
+-- 15. A weak pointer's finalizer runs only after the referenced value
+--     becomes unreachable and the garbage collector runs.  The key is a
+--     fresh IORef made inside a helper and never returned, so the weak
+--     pointer cannot keep it alive through a floatable constant.
+checkGc :: IO Verdict
+checkGc = do
+  finalized <- newIORef False
+  w <- freshWeak finalized
+  done <- gcUntil 200 (readIORef finalized)
+  alive <- deRefWeak w
+  let aliveNow = maybe False (const True) alive
+  pure
+    (expect
+       (done && not aliveNow)
+       ("finalizer-ran=" ++ show done ++ " weak-alive=" ++ show aliveNow)
+       ("finalizer-ran=" ++ show done ++ " weak-alive=" ++ show aliveNow))
+  where
+    freshWeak :: IORef Bool -> IO (Weak (IORef Int))
+    freshWeak finalized = do
+      key <- newIORef (1 :: Int)
+      mkWeakIORef key (writeIORef finalized True)
+    gcUntil :: Int -> IO Bool -> IO Bool
+    gcUntil 0 cond = cond
+    gcUntil n cond = do
+      ok <- cond
+      if ok
+        then pure True
+        else do
+          performMajorGC
+          threadDelay 20000
+          gcUntil (n - 1) cond
+
 -- locktry mode: try to take the lock nonblocking; print "refused" or "got".
 lockTryMain :: String -> IO ()
 lockTryMain path = do
@@ -305,4 +541,10 @@ main = do
       , ("monotonic", 10, checkMonotonic)
       , ("lock", 15, checkLock)
       , ("alloc", 30, checkAlloc)
+      , ("caps", 10, checkCaps)
+      , ("bound", 30, checkBound)
+      , ("stmcontend", 30, checkStmContention)
+      , ("timeouts", 15, checkTimeout)
+      , ("iocancel", 15, checkIoCancel)
+      , ("gc", 30, checkGc)
       ]

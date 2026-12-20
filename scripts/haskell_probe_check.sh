@@ -1,20 +1,48 @@
 #!/usr/bin/env bash
 # Gate for the Hurd Haskell runtime probe: build the
-# hurd64-haskell-probe guest image, boot it, and run HurdProbe
-# under the VM-limit launcher.  GNU Mach's default per-task VM
-# size limit is the guest's RAM; the launcher raises it (the
-# gate's limit defaults to 8G, HASKELL_PROBE_LAUNCHER_LIMIT)
-# before exec, because without the raise the runtime's heap
-# reservation plus thread stacks exceed the default at higher
-# capability counts.  The last run is the negative control: the
-# same -N4 run without the launcher, expected to fail on the
-# standard guest.
+# hurd64-haskell-probe guest image, boot it, and run HurdProbe under
+# the VM-limit launcher and without it, as root and as the
+# unprivileged account.
+#
+# Runs under vm-limit-launcher must always pass, for root and for the
+# unprivileged account alike.
+#
+# Launcher-free runs are judged by the explicitly requested guest
+# policy, HASKELL_PROBE_POLICY; it is never inferred from the limits a
+# run happens to print:
+#
+#   stock    (default) the guest of guix/hurd64-haskell-probe.scm, on
+#            the distribution kernel, where a task's default VM limit
+#            is the guest's RAM. The plain -N4 control run (root and
+#            unprivileged) is accepted as a true success or as the
+#            known start-up failure: exit status 1 with exactly the
+#            worker-thread creation diagnostic and no PROBE-BEGIN
+#            line. Any other exit, a hang or timeout, or any other
+#            text fails the gate. On such a guest plain -N2 is not a
+#            control: the bound-thread check's forkOS workers can hit
+#            the same VM limit and the run then fails in that check.
+#   hurdkit  strict: intended for a guest whose kernel makes the
+#            per-task VM limit opt-in (Hurdkit's GNU Mach). Every
+#            launcher-free run must pass: -N1, -N2 and -N4, root and
+#            unprivileged, with every probe check PASS.
+#
+# The policy does not select the operating system; GUIX_OS does.  The
+# strict runs can be pointed at the stock guest to put its VM limit
+# under pressure, for example:
+#   HASKELL_PROBE_POLICY=hurdkit GUIX_OS=$PWD/guix/hurd64-haskell-probe.scm \
+#     bash scripts/haskell_probe_check.sh
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export GUIX_DIR="${GUIX_DIR:-$ROOT/img/guix-haskell-probe}"
 export GUIX_SSH_PORT="${GUIX_SSH_PORT:-2232}"
 export GUIX_OS="${GUIX_OS:-$ROOT/guix/hurd64-haskell-probe.scm}"
 LAUNCHER_LIMIT="${HASKELL_PROBE_LAUNCHER_LIMIT:-8G}"
+POLICY="${HASKELL_PROBE_POLICY:-stock}"
+case "$POLICY" in
+    stock|hurdkit) ;;
+    *) echo "haskell_probe_check: HASKELL_PROBE_POLICY is stock or hurdkit, not '$POLICY'" >&2
+       exit 2 ;;
+esac
 PROBE=/run/current-system/profile/bin/HurdProbe
 LAUNCHER=/run/current-system/profile/bin/vm-limit-launcher
 LIMITS_CHECK=/run/current-system/profile/bin/hurd-vm-limits-check
@@ -33,20 +61,78 @@ guix_vm image || exit 1
 guix_vm start || exit 1
 started=1
 
-# run_probe AMBIENT...: run the probe; verdict is PROBE-ALL PASS
-# in the output and a zero exit status.
-run_probe() {
-    local label="$1"; shift
+echo "# guest policy: $POLICY (explicit, not inferred from observed limits)"
+
+# probe_passed RC OUTPUT: a passing probe run (exit 0, PROBE-ALL PASS,
+# no PROBE ... FAIL line).
+probe_passed() {
+    (( $1 == 0 )) && grep -q 'PROBE-ALL PASS' <<<"$2" && ! grep -q '^PROBE .* FAIL' <<<"$2"
+}
+
+# startup_thread_failure RC OUTPUT: the run died before PROBE-BEGIN with
+# the known worker-thread creation error and nothing else.  Only exit
+# status 1 with exactly that one diagnostic line counts; a timeout
+# (124/137) or an ssh failure (255) with a partial diagnostic is a gate
+# failure, not an allowed stock result.  The ssh client notices written
+# to stderr are not part of the run's output and are dropped first.
+startup_thread_failure() {
+    local rc="$1" output="$2" lines
+    (( rc == 1 )) || return 1
+    ! grep -q 'PROBE-BEGIN' <<<"$output" || return 1
+    lines="$(sed -e '/^\/etc\/ssh\/ssh_config /d' \
+                 -e '/^\*\* WARNING: connection is not using/d' \
+                 -e '/^\*\* This session may be vulnerable/d' \
+                 -e '/^\*\* The server may need to be upgraded/d' \
+                 -e '/^$/d' <<<"$output")"
+    [[ "$lines" == "HurdProbe: failed to create OS thread: Success" ]]
+}
+
+# run_launcher_probe USER LABEL AMBIENT...
+#   Run the probe under the launcher; a zero exit with PROBE-ALL PASS and
+#   no PROBE ... FAIL line is the only passing result.
+run_launcher_probe() {
+    local user="$1" label="$2"; shift 2
     local output rc
-    echo "# $label: $*"
-    output="$(guix_vm ssh root timeout 300 "$@" 2>&1)"
+    echo "# $user $label: $*"
+    output="$(guix_vm ssh "$user" timeout --kill-after=5 300 "$@" 2>&1)"
     rc=$?
     printf '%s\n' "$output"
-    if ((rc != 0)) || ! grep -q 'PROBE-ALL PASS' <<<"$output"; then
-        echo "FAIL: $label (exit $rc)"
-        status=1
+    if probe_passed "$rc" "$output"; then
+        echo "PASS: $user $label"
     else
-        echo "PASS: $label"
+        echo "FAIL: $user $label (exit $rc)"
+        status=1
+    fi
+}
+
+# plain_probe USER N CONTROL|STRICT
+#   Run the probe without the launcher.  CONTROL is the stock -N4
+#   control: a true success or the known startup failure.  STRICT is
+#   the Hurdkit expectation: a full pass, nothing else.
+plain_probe() {
+    local user="$1" n="$2" mode="$3"
+    local output rc label="probe -N$n without launcher"
+    echo "# $user $label: $PROBE +RTS -N$n"
+    output="$(guix_vm ssh "$user" timeout --kill-after=5 300 \
+        env "PROBE_EXPECT_CAPS=$n" "$PROBE" +RTS "-N$n" -RTS 2>&1)"
+    rc=$?
+    printf '%s\n' "$output"
+    if [[ "$mode" == strict ]]; then
+        if probe_passed "$rc" "$output"; then
+            echo "PASS: $user $label"
+        else
+            echo "FAIL: $user $label (exit $rc)"
+            status=1
+        fi
+    else
+        if probe_passed "$rc" "$output"; then
+            echo "PASS: $user $label"
+        elif startup_thread_failure "$rc" "$output"; then
+            echo "PASS: $user $label - startup thread-creation failure allowed on stock"
+        else
+            echo "FAIL: $user $label (exit $rc)"
+            status=1
+        fi
     fi
 }
 
@@ -61,24 +147,30 @@ else
     echo "PASS: limits-check under the launcher"
 fi
 
-run_probe "probe -N1 under launcher" \
-    "$LAUNCHER" "$LAUNCHER_LIMIT" "$PROBE" +RTS -N1
+run_launcher_probe root "probe -N1 under launcher" \
+    env PROBE_EXPECT_CAPS=1 "$LAUNCHER" "$LAUNCHER_LIMIT" "$PROBE" +RTS -N1 -RTS
 for i in 1 2 3 4 5; do
-    run_probe "probe -N2 under launcher (run $i)" \
-        "$LAUNCHER" "$LAUNCHER_LIMIT" "$PROBE" +RTS -N2
+    run_launcher_probe root "probe -N2 under launcher (run $i)" \
+        env PROBE_EXPECT_CAPS=2 "$LAUNCHER" "$LAUNCHER_LIMIT" "$PROBE" +RTS -N2 -RTS
 done
-run_probe "probe -N4 under launcher" \
-    "$LAUNCHER" "$LAUNCHER_LIMIT" "$PROBE" +RTS -N4
+run_launcher_probe root "probe -N4 under launcher" \
+    env PROBE_EXPECT_CAPS=4 "$LAUNCHER" "$LAUNCHER_LIMIT" "$PROBE" +RTS -N4 -RTS
 
-echo "# negative control: -N4 without the launcher (must fail)"
-output="$(guix_vm ssh root timeout 300 "$PROBE" +RTS -N4 2>&1)"
-rc=$?
-printf '%s\n' "$output"
-if ((rc == 0)) && grep -q 'PROBE-ALL PASS' <<<"$output"; then
-    echo "FAIL: -N4 without the launcher passed (control lost)"
-    status=1
+run_launcher_probe peon "probe -N4 under launcher (unprivileged)" \
+    env PROBE_EXPECT_CAPS=4 "$LAUNCHER" "$LAUNCHER_LIMIT" "$PROBE" +RTS -N4 -RTS
+
+if [[ "$POLICY" == hurdkit ]]; then
+    echo "# strict policy: every launcher-free run must pass, root and unprivileged"
+    for n in 1 2 4; do
+        plain_probe root "$n" strict
+    done
+    for n in 1 2 4; do
+        plain_probe peon "$n" strict
+    done
 else
-    echo "PASS: -N4 without the launcher failed as expected (exit $rc)"
+    echo "# stock policy: plain -N4 control (true success or known startup failure)"
+    plain_probe root 4 control
+    plain_probe peon 4 control
 fi
 
 stop_guest
