@@ -11,6 +11,7 @@
   #:use-module (gnu packages guile)
   #:use-module (gnu packages sqlite)
   #:use-module (guix build-system gnu)
+  #:use-module (guix build-system trivial)
   #:use-module (guix gexp)
   #:use-module ((guix licenses) #:prefix license:)
   #:use-module (guix packages)
@@ -26,6 +27,12 @@
   (load (hurdkit-file "guix" "goonix.scm")))
 
 (define %gnu-triplet "x86_64-pc-gnu")
+
+;; Guix's name of the system the daemon runs on: the value the configure
+;; script's --with-system would give (x86_64-gnu), not the GNU triplet.
+;; The daemon's generated Config.systemType takes this name; the
+;; derivation field #:system it is compared with uses it.
+(define %hurd-system "x86_64-gnu")
 
 ;; Target (Hurd) builds of the daemon's C libraries, following
 ;; ghc-for-hurd's target libraries: store paths for gexp splicing into
@@ -96,7 +103,7 @@
                              (string-append out "/bin")
                              (string-append out "/libexec")
                              (string-append out "/share/locale")
-                             #$%gnu-triplet
+                             #$%hurd-system
                              "https://bordeaux.guix.gnu.org https://ci.guix.gnu.org"
                              "guix/store/schema.sql"
                              ""))))
@@ -254,3 +261,58 @@ exec \"$(dirname \"$0\")/guix-daemon.cxx\" \"$@\"
                               #+(file-append vm-limit-launcher
                                              "/bin/vm-limit-launcher"))))
                   (chmod daemon #o755))))))))))
+
+;; The guest's `guix' package with the Haskell daemon as bin/guix-daemon
+;; itself: no VM-limit launcher and no C++ daemon kept beside it. For the
+;; Hurdkit GNU Mach and Hurd guests, whose kernel leaves the per-task VM
+;; size limit off unless a task sets one (vm_map.c), so the runtime needs
+;; no raise before exec and nothing falls back to the C++ daemon.
+;;
+;; A trivial build: a tree of symbolic links to the Hurd build of the
+;; guest's guix (%goonix), with bin/guix-daemon naming the Haskell daemon
+;; binary instead of the C++ one; no C++ daemon is installed beside it.
+(define-public goonix-with-haskell-daemon-direct
+  (package
+    (inherit %goonix)
+    (name "goonix-with-haskell-daemon-direct")
+    (source #f)
+    (build-system trivial-build-system)
+    (inputs '())
+    (native-inputs '())
+    (propagated-inputs '())
+    (arguments
+     (list #:modules '((guix build utils) (ice-9 ftw))
+           #:builder
+           #~(begin
+               (use-modules (guix build utils)
+                            (ice-9 ftw))
+               (define (entries dir)
+                 (filter (lambda (n) (not (member n '("." ".."))))
+                         (scandir dir)))
+               (let* ((guest #$(with-parameters
+                                 ((%current-target-system %gnu-triplet))
+                               %goonix))
+                      (hs #$(with-parameters
+                              ((%current-target-system #f))
+                            (file-append goonix-hurd-haskell-daemon
+                                         "/bin/guix-daemon")))
+                      (out #$output))
+                 (mkdir-p out)
+                 (for-each
+                  (lambda (name)
+                    (let ((entry (string-append guest "/" name))
+                          (target (string-append out "/" name)))
+                      (if (and (string=? name "bin")
+                               (directory-exists? entry))
+                          (begin
+                            (mkdir-p target)
+                            (for-each
+                             (lambda (n)
+                               (unless (string=? n "guix-daemon")
+                                 (symlink (string-append entry "/" n)
+                                          (string-append target "/" n))))
+                             (entries entry))
+                            (symlink hs (string-append target "/guix-daemon")))
+                          (symlink entry target))))
+                  (entries guest))))))
+    (synopsis "The guest's Guix with the Haskell daemon directly as guix-daemon")))
