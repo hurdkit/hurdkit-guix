@@ -12,21 +12,25 @@
 # run happens to print:
 #
 #   stock    (default) the guest of guix/hurd64-haskell-probe.scm, on
-#            the distribution kernel, whose default per-task VM limit
+#            the distribution kernel, where a task's default VM limit
 #            is the guest's RAM. The plain -N4 control run (root and
-#            unprivileged) is accepted only as a true success or as
-#            the known startup failure: exit status 1 with exactly the
+#            unprivileged) is accepted as a true success or as the
+#            known start-up failure: exit status 1 with exactly the
 #            worker-thread creation diagnostic and no PROBE-BEGIN
 #            line. Any other exit, a hang or timeout, or any other
-#            text fails the gate. On this kernel plain -N2 is not a
-#            control: at -N2 the forkOS workers of the bound-thread
-#            check reach the same limit and the run fails in that
-#            check with "Cannot create OS thread." (see README.md).
-#   hurdkit  strict: a guest whose kernel makes the per-task VM limit
-#            opt-in (Hurdkit's GNU Mach). Every launcher-free run then
-#            must pass: -N1, -N2 and -N4, root and unprivileged, with
-#            every probe check PASS. Run on the stock guest this mode
-#            fails by design.
+#            text fails the gate. On such a guest plain -N2 is not a
+#            control: the bound-thread check's forkOS workers can hit
+#            the same VM limit and the run then fails in that check.
+#   hurdkit  strict: intended for a guest whose kernel makes the
+#            per-task VM limit opt-in (Hurdkit's GNU Mach). Every
+#            launcher-free run must pass: -N1, -N2 and -N4, root and
+#            unprivileged, with every probe check PASS.
+#
+# The policy does not select the operating system; GUIX_OS does.  The
+# strict runs can be pointed at the stock guest to put its VM limit
+# under pressure, for example:
+#   HASKELL_PROBE_POLICY=hurdkit GUIX_OS=$PWD/guix/hurd64-haskell-probe.scm \
+#     bash scripts/haskell_probe_check.sh
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export GUIX_DIR="${GUIX_DIR:-$ROOT/img/guix-haskell-probe}"
