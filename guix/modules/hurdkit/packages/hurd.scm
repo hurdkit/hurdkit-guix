@@ -12,7 +12,7 @@
 ;; Guix needs fixed commits and hashes: these two are pins of this module
 ;; alone, moved forward by hand (commit and base32 hash together).
 (define %gnumach-hurdkit-commit "afcfe382e0427fbebde16a44deb919ba003ee5a7")
-(define %hurd-hurdkit-commit "74c19d0a6d2ee64b3300845116359b6137203fe5")
+(define %hurd-hurdkit-commit "c6b0f0195426c6eddfc1dad15e7786244343275c")
 
 (define-public gnumach-hurdkit
   (package
@@ -73,12 +73,13 @@
              (commit %hurd-hurdkit-commit)))
        (file-name (git-file-name "hurd-hurdkit" version))
        (sha256
-        (base32 "1201mhn7h6w7jnijsprjg946fzdsdljh3pqpx0msrmra4krb10kf"))
+        (base32 "08v3js892njl54x3lqzgj7s8vjzjbxjhnf0fwwhfshy2qr0jvpzn"))
        (patches
         (append (search-patches "hurd-refcounts-assert.patch")
                 (map hurdkit-patch
                      '("hurd-rumpdisk-compat.patch"
-                       "hurd-bpf-opcodes.patch"))))))
+                       "hurd-bpf-opcodes.patch"
+                       "hurd-task-max-priority.patch"))))))
     (arguments
      (substitute-keyword-arguments (package-arguments hurd)
        ;; With make -j, utils/ of this source intermittently fails: "No
