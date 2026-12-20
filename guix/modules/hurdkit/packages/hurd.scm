@@ -57,9 +57,11 @@
                ,flags))))
     (synopsis "GNU Mach from Hurdkit's branch, for several processors")))
 
-;; The Hurd servers and libraries. The two local patches adapt this newer
+;; The Hurd servers and libraries.  The local patches adapt this newer
 ;; source to the older rumpkernel and GNU Mach headers that goonix builds
-;; it against; goonix's own libports patch still applies.
+;; it against, and give proc a MIG client stub for the task_max_priority
+;; RPC that the pinned gnumach-headers mach_host.defs does not declare;
+;; goonix's own libports patch still applies.
 (define-public hurd-hurdkit
   (package
     (inherit hurd)
