@@ -4,24 +4,29 @@
 # the VM-limit launcher and without it, as root and as the
 # unprivileged account.
 #
-# Launcher runs must always pass: GNU Mach on the stock guest caps a
-# task's committed VM at the guest's RAM, and the launcher raises that
-# limit (default 8G, HASKELL_PROBE_LAUNCHER_LIMIT) before exec.
+# Runs under vm-limit-launcher must always pass, for root and for the
+# unprivileged account alike.
 #
-# The expectation for the launcher-free runs comes from the explicitly
-# requested guest policy, HASKELL_PROBE_POLICY, and is never inferred
-# from the limits a run happens to print:
+# Launcher-free runs are judged by the explicitly requested guest
+# policy, HASKELL_PROBE_POLICY; it is never inferred from the limits a
+# run happens to print:
 #
 #   stock    (default) the guest of guix/hurd64-haskell-probe.scm, on
-#            the distribution kernel. A launcher-free run may pass, or
-#            it may fail at startup with the known worker-thread
-#            creation error and nothing else. Any other failure (a
-#            hang, a timeout, a wrong exit, a failed probe check, a
-#            different message) fails the gate.
-#   hurdkit  a guest whose kernel makes the per-task VM limit opt-in
-#            (Hurdkit's GNU Mach). Launcher-free runs must pass,
-#            unprivileged included; a launcher-free failure fails the
-#            gate.
+#            the distribution kernel, whose default per-task VM limit
+#            is the guest's RAM. The plain -N4 control run (root and
+#            unprivileged) is accepted only as a true success or as
+#            the known startup failure: exit status 1 with exactly the
+#            worker-thread creation diagnostic and no PROBE-BEGIN
+#            line. Any other exit, a hang or timeout, or any other
+#            text fails the gate. On this kernel plain -N2 is not a
+#            control: at -N2 the forkOS workers of the bound-thread
+#            check reach the same limit and the run fails in that
+#            check with "Cannot create OS thread." (see README.md).
+#   hurdkit  strict: a guest whose kernel makes the per-task VM limit
+#            opt-in (Hurdkit's GNU Mach). Every launcher-free run then
+#            must pass: -N1, -N2 and -N4, root and unprivileged, with
+#            every probe check PASS. Run on the stock guest this mode
+#            fails by design.
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export GUIX_DIR="${GUIX_DIR:-$ROOT/img/guix-haskell-probe}"
@@ -54,18 +59,18 @@ started=1
 
 echo "# guest policy: $POLICY (explicit, not inferred from observed limits)"
 
-# probe_passed: the output of a run is a passing probe.
+# probe_passed RC OUTPUT: a passing probe run (exit 0, PROBE-ALL PASS,
+# no PROBE ... FAIL line).
 probe_passed() {
     (( $1 == 0 )) && grep -q 'PROBE-ALL PASS' <<<"$2" && ! grep -q '^PROBE .* FAIL' <<<"$2"
 }
 
-# startup_thread_failure: the run died before PROBE-BEGIN with the known
-# worker-thread creation error and nothing else.  Only exit status 1 with
-# exactly that one diagnostic line counts: a timeout (124/137) or an ssh
-# failure (255) with a partial diagnostic is a gate failure, not an
-# allowed stock result.  The ssh client's own diagnostics (the local
-# ssh_config notice and the host-key warning written to stderr) are not
-# part of the run's output and are dropped before the comparison.
+# startup_thread_failure RC OUTPUT: the run died before PROBE-BEGIN with
+# the known worker-thread creation error and nothing else.  Only exit
+# status 1 with exactly that one diagnostic line counts; a timeout
+# (124/137) or an ssh failure (255) with a partial diagnostic is a gate
+# failure, not an allowed stock result.  The ssh client notices written
+# to stderr are not part of the run's output and are dropped first.
 startup_thread_failure() {
     local rc="$1" output="$2" lines
     (( rc == 1 )) || return 1
@@ -78,10 +83,10 @@ startup_thread_failure() {
     [[ "$lines" == "HurdProbe: failed to create OS thread: Success" ]]
 }
 
-# run_probe USER LABEL AMBIENT...
-#   Run the probe with the launcher; a zero exit with PROBE-ALL PASS and
+# run_launcher_probe USER LABEL AMBIENT...
+#   Run the probe under the launcher; a zero exit with PROBE-ALL PASS and
 #   no PROBE ... FAIL line is the only passing result.
-run_probe() {
+run_launcher_probe() {
     local user="$1" label="$2"; shift 2
     local output rc
     echo "# $user $label: $*"
@@ -96,23 +101,34 @@ run_probe() {
     fi
 }
 
-# plain_probe USER N
-#   Run the probe without the launcher and judge it by the guest policy.
+# plain_probe USER N CONTROL|STRICT
+#   Run the probe without the launcher.  CONTROL is the stock -N4
+#   control: a true success or the known startup failure.  STRICT is
+#   the Hurdkit expectation: a full pass, nothing else.
 plain_probe() {
-    local user="$1" n="$2"
+    local user="$1" n="$2" mode="$3"
     local output rc label="probe -N$n without launcher"
     echo "# $user $label: $PROBE +RTS -N$n"
     output="$(guix_vm ssh "$user" timeout --kill-after=5 300 \
         env "PROBE_EXPECT_CAPS=$n" "$PROBE" +RTS "-N$n" -RTS 2>&1)"
     rc=$?
     printf '%s\n' "$output"
-    if probe_passed "$rc" "$output"; then
-        echo "PASS: $user $label"
-    elif [[ "$POLICY" == stock ]] && startup_thread_failure "$rc" "$output"; then
-        echo "PASS: $user $label - startup thread-creation failure allowed on stock"
+    if [[ "$mode" == strict ]]; then
+        if probe_passed "$rc" "$output"; then
+            echo "PASS: $user $label"
+        else
+            echo "FAIL: $user $label (exit $rc)"
+            status=1
+        fi
     else
-        echo "FAIL: $user $label (exit $rc)"
-        status=1
+        if probe_passed "$rc" "$output"; then
+            echo "PASS: $user $label"
+        elif startup_thread_failure "$rc" "$output"; then
+            echo "PASS: $user $label - startup thread-creation failure allowed on stock"
+        else
+            echo "FAIL: $user $label (exit $rc)"
+            status=1
+        fi
     fi
 }
 
@@ -127,24 +143,31 @@ else
     echo "PASS: limits-check under the launcher"
 fi
 
-run_probe root "probe -N1 under launcher" \
+run_launcher_probe root "probe -N1 under launcher" \
     env PROBE_EXPECT_CAPS=1 "$LAUNCHER" "$LAUNCHER_LIMIT" "$PROBE" +RTS -N1 -RTS
 for i in 1 2 3 4 5; do
-    run_probe root "probe -N2 under launcher (run $i)" \
+    run_launcher_probe root "probe -N2 under launcher (run $i)" \
         env PROBE_EXPECT_CAPS=2 "$LAUNCHER" "$LAUNCHER_LIMIT" "$PROBE" +RTS -N2 -RTS
 done
-run_probe root "probe -N4 under launcher" \
+run_launcher_probe root "probe -N4 under launcher" \
     env PROBE_EXPECT_CAPS=4 "$LAUNCHER" "$LAUNCHER_LIMIT" "$PROBE" +RTS -N4 -RTS
 
-run_probe peon "probe -N4 under launcher (unprivileged)" \
+run_launcher_probe peon "probe -N4 under launcher (unprivileged)" \
     env PROBE_EXPECT_CAPS=4 "$LAUNCHER" "$LAUNCHER_LIMIT" "$PROBE" +RTS -N4 -RTS
 
-for n in 1 2 4; do
-    plain_probe root "$n"
-done
-for n in 1 2 4; do
-    plain_probe peon "$n"
-done
+if [[ "$POLICY" == hurdkit ]]; then
+    echo "# strict policy: every launcher-free run must pass, root and unprivileged"
+    for n in 1 2 4; do
+        plain_probe root "$n" strict
+    done
+    for n in 1 2 4; do
+        plain_probe peon "$n" strict
+    done
+else
+    echo "# stock policy: plain -N4 control (true success or known startup failure)"
+    plain_probe root 4 control
+    plain_probe peon 4 control
+fi
 
 stop_guest
 exit "$status"
