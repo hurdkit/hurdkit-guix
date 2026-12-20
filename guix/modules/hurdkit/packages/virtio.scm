@@ -16,7 +16,7 @@
   #:use-module (hurdkit packages hurd)
   #:use-module (hurdkit utils))
 
-(define %virtio-commit "356f94aa5e1f3f82ce8f237ac4891a50129184eb")
+(define %virtio-commit "4abe580257e22b6f86096a4f7eac4f93ddc7ae64")
 
 ;; These are source/header inputs to a cross build, not a native Hurd toolchain.
 ;; In particular the Hurd core-header union contains the .defs consumed by MIG.
@@ -70,7 +70,7 @@ directory is the one of Hurdkit's Hurd.")
              (commit %virtio-commit)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1drdm48n6xfxybwiblhhsrs1ixb29ilxypsqvk66p6saaiab1gfy"))))
+        (base32 "0zq4vz3kkjawzxirj11r7m0pling9hh3jiw1mkr6i1dn0sgygd1f"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -102,11 +102,26 @@ directory is the one of Hurdkit's Hurd.")
               (apply invoke "make" (append make-flags (list "clean")))))
           (replace 'install
             (lambda _
-              (for-each
-               (lambda (binary)
-                 (install-file binary (string-append #$output "/bin")))
-               '("virtio-9p" "virtio-balloon" "virtio-blk" "vblk-client"
-                 "virtio-net" "vnet-client")))))))
+              (let ((bin (string-append #$output "/bin"))
+                    (console (string-append #$output "/lib/hurd/console")))
+                ;; The default build is the INTx-only one, whose objects and
+                ;; binaries live in legacy/ ("Makefile": VIRTIO_BUILD_DIR).
+                (for-each
+                 (lambda (binary)
+                   (install-file (string-append "legacy/" binary) bin))
+                 '("virtio-9p" "virtio-balloon" "virtio-blk" "vblk-client"
+                   "virtio-net" "vnet-client" "virtio-gpu" "virtio-input"
+                   "virtio-serial" "vser-client" "virtio-vsock"
+                   "vvsock-client" "virtio-modern-test"))
+                ;; The console-client modules.  The console client loads
+                ;; $driver$CONSOLE_SONAME_SUFFIX from this directory
+                ;; (console-client/Makefile), with the driver name and the
+                ;; soname that the Makefile gives each module.
+                (mkdir-p console)
+                (copy-file "legacy/virtio-gpu-console.so"
+                           (string-append console "/virtio_gpu.so.0.3"))
+                (copy-file "legacy/virtio-input-console.so"
+                           (string-append console "/virtio_input.so.0.3"))))))))
     (native-inputs
      (list (list "cross-mig" (cross-mig (%current-target-system)))
            (native-cross-input "hurd-virtio-headers" hurd-virtio-headers)))
@@ -115,14 +130,15 @@ directory is the one of Hurdkit's Hurd.")
     (home-page "https://github.com/hurdkit/virtio")
     (synopsis "Hurdkit virtio-9p, balloon, block and network drivers")
     (description "Build the shared Hurdkit virtio transport, the 9p
-translator, the balloon daemon, and the block and network drivers with their
-Mach-device clients, against the Guix Hurd libraries. MIG generates the
-device server stubs; the network driver compiles the libbpf of Hurdkit's Hurd
-in.")
+translator, the balloon daemon, the block and network drivers with their
+Mach-device clients, the GPU, input, serial and vsock drivers with their
+clients, the modern-transport test program, and the console-client GPU and
+input modules.  MIG generates the device server stubs; the network driver
+compiles the libbpf of Hurdkit's Hurd in.")
     (license license:gpl3+)))
 
 ;; The 9P2000.L client translator that mounts a virtio-9p share.
-(define %9pfs-commit "86dbe7fae29a601737a34bb002c4a349b4ca5c59")
+(define %9pfs-commit "b484d0709eeb69529d88af3452dd13b3bd66e987")
 
 (define-public hurd-9pfs
   (package
@@ -136,7 +152,7 @@ in.")
              (commit %9pfs-commit)))
        (file-name (git-file-name "9pfs" version))
        (sha256
-        (base32 "0045i1vkfhv1a98453a4dsrff6vrfzx2gb7wp2p7806ibbp5s2zn"))))
+        (base32 "0njvlkhhcqcm9di82vjf0sbxwi4fagp6m50l74zczh84dqqicx1l"))))
     (build-system gnu-build-system)
     (arguments
      (list
@@ -173,7 +189,7 @@ by a 9P2000.L server, such as QEMU's virtio-9p device.")
 ;; the hash here, then adapt guix_virtio_test.sh to what they expect.
 ;; (hurdkit packages tests) builds Hurdkit's test programs from the same
 ;; checkout.
-(define %matrices-commit "efc9d775a0b463ac0ebb8eb3019ef16875d75a68")
+(define %matrices-commit "6ac99ae1ef776fde7ed68b037d6f6a43cf4e50cf")
 
 (define-public hurdkit-virtio-matrices
   (package
@@ -187,7 +203,7 @@ by a 9P2000.L server, such as QEMU's virtio-9p device.")
              (commit %matrices-commit)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "0zdkj8sqz4msdpi3b690k1splddm2jn4ka9f4p77fwmmlmn87zic"))))
+        (base32 "17z576x02a70rgknx3ik4dq8nswnm8p9yh02qvpfryg9xv43shik"))))
     (build-system copy-build-system)
     (arguments
      (list #:install-plan

@@ -5,8 +5,11 @@
 
   # goonix is our fork of GNU Guix. flake.lock pins the exact commit of it;
   # that pin is what replaces Guix channels and "guix pull" here. Our work is
-  # on its goonix branch; its main branch mirrors upstream Guix.
-  inputs.goonix.url = "github:hurdkit/goonix/goonix";
+  # on its daemon-hurd branch, which is the goonix branch plus the Hurd
+  # daemon commits; its main branch mirrors upstream Guix. The branch is
+  # named here so that `nix flake update` follows it and does not move the
+  # pin back to the goonix branch, which lacks the daemon commits.
+  inputs.goonix.url = "github:hurdkit/goonix/daemon-hurd";
 
   outputs =
     { self, nixpkgs, goonix }:

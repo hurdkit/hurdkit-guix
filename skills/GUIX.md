@@ -136,9 +136,10 @@ own.
 ### Host daemon
 
 The host's Guix daemon has to be goonix too. On NixOS, with goonix as an
-input of the system flake (`goonix.url = "github:hurdkit/goonix/goonix";`,
+input of the system flake (`goonix.url = "github:hurdkit/goonix/daemon-hurd";`,
 locked at the commit `flake.lock` pins; goonix's `main` branch mirrors
-upstream Guix, its `goonix` branch has the fork):
+upstream Guix, its `goonix` branch has the fork, and its `daemon-hurd`
+branch has the fork with the Hurd daemon commits, which the pin follows):
 
 ```nix
 services.guix.enable = true;
