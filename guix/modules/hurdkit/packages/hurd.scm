@@ -5,13 +5,14 @@
   #:use-module (guix git-download)
   #:use-module (guix packages)
   #:use-module (guix utils)
-  #:use-module (hurdkit utils))
+  #:use-module (hurdkit utils)
+  #:use-module (srfi srfi-1))
 
 ;; Both come from the "hurdkit" branch of Hurdkit's copy of the project.
 ;; Guix needs fixed commits and hashes: these two are pins of this module
 ;; alone, moved forward by hand (commit and base32 hash together).
-(define %gnumach-hurdkit-commit "331e5a3626f13a0d284d1ec63730a8b560eccce2")
-(define %hurd-hurdkit-commit "74c19d0a6d2ee64b3300845116359b6137203fe5")
+(define %gnumach-hurdkit-commit "afcfe382e0427fbebde16a44deb919ba003ee5a7")
+(define %hurd-hurdkit-commit "c6b0f0195426c6eddfc1dad15e7786244343275c")
 
 (define-public gnumach-hurdkit
   (package
@@ -26,7 +27,15 @@
              (commit %gnumach-hurdkit-commit)))
        (file-name (git-file-name "gnumach-hurdkit" version))
        (sha256
-        (base32 "04hcmkbl3x9mfp3bi8hnabg2lg24y7h4ssdm3zjlgmjxwa7pw3ss"))))
+        (base32 "0gqbs991187bnv723a325gs14a9dznxmpc3xyrzca0zh1vp6ax9l"))
+       ;; This branch already has the upstream i386_set_ldt ACC_CALL_GATE
+       ;; fix (4859d6ef), which Guix also applies as a patch; drop that one
+       ;; backport only and keep the other inherited patches.
+       (patches
+        (remove (lambda (patch)
+                  (string=? (basename patch)
+                            "gnumach-dont-accept-ACC_CALL_GATE.patch"))
+                (origin-patches (package-source gnumach))))))
     (synopsis "GNU Mach from Hurdkit's branch, at a pinned commit")))
 
 ;; The same source built for several processors. The number is a
@@ -48,9 +57,11 @@
                ,flags))))
     (synopsis "GNU Mach from Hurdkit's branch, for several processors")))
 
-;; The Hurd servers and libraries. The two local patches adapt this newer
+;; The Hurd servers and libraries.  The local patches adapt this newer
 ;; source to the older rumpkernel and GNU Mach headers that goonix builds
-;; it against; goonix's own libports patch still applies.
+;; it against, and give proc a MIG client stub for the task_max_priority
+;; RPC that the pinned gnumach-headers mach_host.defs does not declare;
+;; goonix's own libports patch still applies.
 (define-public hurd-hurdkit
   (package
     (inherit hurd)
@@ -64,12 +75,13 @@
              (commit %hurd-hurdkit-commit)))
        (file-name (git-file-name "hurd-hurdkit" version))
        (sha256
-        (base32 "1201mhn7h6w7jnijsprjg946fzdsdljh3pqpx0msrmra4krb10kf"))
+        (base32 "08v3js892njl54x3lqzgj7s8vjzjbxjhnf0fwwhfshy2qr0jvpzn"))
        (patches
         (append (search-patches "hurd-refcounts-assert.patch")
                 (map hurdkit-patch
                      '("hurd-rumpdisk-compat.patch"
-                       "hurd-bpf-opcodes.patch"))))))
+                       "hurd-bpf-opcodes.patch"
+                       "hurd-task-max-priority.patch"))))))
     (arguments
      (substitute-keyword-arguments (package-arguments hurd)
        ;; With make -j, utils/ of this source intermittently fails: "No

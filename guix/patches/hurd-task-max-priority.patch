@@ -1,0 +1,47 @@
+diff --git a/proc/Makefile b/proc/Makefile
+index ba62a16..6c9630d 100644
+--- a/proc/Makefile
++++ b/proc/Makefile
+@@ -27,6 +27,7 @@ SRCS = wait.c hash.c host.c info.c main.c mgt.c pgrp.c msg.c \
+ MIGSFLAGS = -imacros $(srcdir)/mig-mutate.h
+ 
+ MIGSTUBS = processServer.o task_notifyServer.o \
++	task_max_priorityUser.o \
+ 	ourmsgUser.o proc_excUser.o proc_excServer.o
+ OBJS = $(SRCS:.c=.o) $(MIGSTUBS)
+ HURDLIBS = ihash ports shouldbeinlibc
+diff --git a/proc/main.c b/proc/main.c
+index fecc042..827dacb 100644
+--- a/proc/main.c
++++ b/proc/main.c
+@@ -33,6 +33,7 @@
+ 
+ #include "proc.h"
+ #include "gnumach_U.h"
++#include "task_max_priority_U.h"
+ 
+ const char *argp_program_version = STANDARD_HURD_VERSION (proc);
+ 
+diff --git a/proc/task_max_priority.defs b/proc/task_max_priority.defs
+new file mode 100644
+index 0000000..2f9c911
+--- /dev/null
++++ b/proc/task_max_priority.defs
+@@ -0,0 +1,17 @@
++/* Client stub for the task_max_priority RPC of newer GNU Mach.
++   The pinned gnumach-headers mach_host.defs predates the RPC; the
++   kernel assigns it the mach_host request ID 2649 (reply 2749).
++   A separate subsystem name avoids clashing with the installed
++   mach_host.h include guard.  */
++
++subsystem hurdkit_task 2649;
++
++#include <mach/std_types.defs>
++#include <mach/mach_types.defs>
++
++routine task_max_priority(
++		host		: mach_port_t;
++		task		: task_t;
++		max_priority	: int;
++		set_priority	: boolean_t;
++		change_threads	: boolean_t);
