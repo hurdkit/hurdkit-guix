@@ -27,6 +27,12 @@
 
 (define %gnu-triplet "x86_64-pc-gnu")
 
+;; Guix's name of the system the daemon runs on: the value the configure
+;; script's --with-system would give (x86_64-gnu), not the GNU triplet.
+;; The daemon's generated Config.systemType takes this name; the
+;; derivation field #:system it is compared with uses it.
+(define %hurd-system "x86_64-gnu")
+
 ;; Target (Hurd) builds of the daemon's C libraries, following
 ;; ghc-for-hurd's target libraries: store paths for gexp splicing into
 ;; the cross compiler's flags, not inputs of this native package (as
@@ -96,7 +102,7 @@
                              (string-append out "/bin")
                              (string-append out "/libexec")
                              (string-append out "/share/locale")
-                             #$%gnu-triplet
+                             #$%hurd-system
                              "https://bordeaux.guix.gnu.org https://ci.guix.gnu.org"
                              "guix/store/schema.sql"
                              ""))))
