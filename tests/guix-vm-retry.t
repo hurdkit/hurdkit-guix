@@ -136,6 +136,60 @@ else
     sed 's/^/# /' "$args_dir/args"
     failures=1
 fi
+# GUIX_ROOT_DISK selects the root disk's QEMU attachment.  The default must
+# remain the IDE disk and an unaddressed e1000; the opt-in virtio disk owns
+# slot 0x5 and moves e1000 to 0x6 so their interrupt lines stay unshared.
+# Construct the real command with QEMU_SYSTEM recording its arguments.
+root_disk_args() {
+    local output="$1"
+    shift
+    env -u GUIX_ROOT_DISK "$@" \
+        PATH="$TEST_DIR/bin:$PATH" GUIX_DIR="$TEST_DIR/guix" \
+        QEMU_SYSTEM="$TEST_DIR/bin/record-qemu" \
+        bash -c 'repo="$1"; GUIX_SCRIPT_DIR="$repo/scripts" GUIX_REPO_ROOT="$repo" source <(sed "/^command=/,\$d" "$repo/scripts/guix_vm.sh"); qemu_command test.qcow2 -display none' \
+        _ "$REPO_ROOT" > "$output" 2>&1
+}
+set +e
+root_disk_args "$args_dir/ide" GUIX_ROOT_DISK=ide
+ide_rc=$?
+root_disk_args "$args_dir/default"
+default_rc=$?
+root_disk_args "$args_dir/virtio" GUIX_ROOT_DISK=virtio-blk
+virtio_rc=$?
+root_disk_args "$args_dir/invalid" GUIX_ROOT_DISK=bogus
+invalid_rc=$?
+set -e
+if (( default_rc == 0 && ide_rc == 0 )) &&
+   [[ "$(sed -n '/^-hda$/{n;p;}' "$args_dir/default")" == test.qcow2 ]] &&
+   [[ "$(sed -n '/^-hda$/{n;p;}' "$args_dir/ide")" == test.qcow2 ]] &&
+   [[ "$(sed -n '/^-device$/{n;p;}' "$args_dir/default" | head -n 1)" == e1000,netdev=net0 ]] &&
+   ! grep -Fq 'addr=0x' "$args_dir/default" &&
+   ! grep -Fq -- '-drive' "$args_dir/default"; then
+    ok 'the default root disk is IDE and e1000 has no forced address'
+else
+    not_ok 'the default root disk or e1000 command line changed'
+    sed 's/^/# /' "$args_dir/default" "$args_dir/ide"
+    failures=1
+fi
+if (( virtio_rc == 0 )) &&
+   [[ "$(sed -n '/^-drive$/{n;p;}' "$args_dir/virtio")" == 'if=none,id=root,file=test.qcow2,format=qcow2,cache=writeback' ]] &&
+   grep -F -x -A1 -- '-device' "$args_dir/virtio" | grep -Fxq 'virtio-blk-pci,drive=root,disable-legacy=off,addr=0x5' &&
+   grep -F -x -A1 -- '-device' "$args_dir/virtio" | grep -Fxq 'e1000,netdev=net0,addr=0x6' &&
+   ! grep -Fq -- '-hda' "$args_dir/virtio"; then
+    ok 'virtio-blk uses root drive slot 0x5 and moves e1000 to slot 0x6'
+else
+    not_ok 'virtio-blk did not construct the expected root and network devices'
+    sed 's/^/# /' "$args_dir/virtio"
+    failures=1
+fi
+if (( invalid_rc != 0 )) &&
+   grep -Fq "GUIX_ROOT_DISK must be 'ide' or 'virtio-blk', not 'bogus'" "$args_dir/invalid"; then
+    ok 'an unknown root disk mode is refused with its value'
+else
+    not_ok 'an unknown root disk mode was not refused correctly'
+    sed 's/^/# /' "$args_dir/invalid"
+    failures=1
+fi
 if [[ "$(sed -n '/^-fsdev$/{n;p;}' "$TEST_DIR/qemu-1.argv")" == 'local,id=hostshare,path=/tmp/a path,security_model=none' ]] &&
    [[ "$(sed -n '/^-device$/{n;p;}' "$TEST_DIR/qemu-1.argv" | tail -n 1)" == 'virtio-9p-pci,fsdev=hostshare,mount_tag=hostshare' ]]; then
     ok 'the start entry point preserves complete virtio arguments'
