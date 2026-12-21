@@ -17,6 +17,18 @@
 (define %goonix
   (load "goonix.scm"))
 
+;; The guest's own archive key pair is RSA-4096, not the Ed25519 default
+;; of `guix archive --generate-key'.  The pinned Guix's guix-service-type
+;; activation generates the key with no parameters, so we suppress that
+;; and run the same command with the RSA parameters ourselves when the
+;; key is missing.
+(define (hurdkit-archive-key-activation guix)
+  #~(begin
+      (unless (file-exists? "/etc/guix/signing-key.pub")
+        (mkdir-p "/etc/guix")
+        (system* #$guix "archive"
+                 "--generate-key=(genkey (rsa (nbits 4:4096)))"))))
+
 (operating-system
   (inherit %hurd-default-operating-system)
   (host-name "hurdkit")
@@ -51,8 +63,13 @@
   (packages (cons openssh-sans-x %base-packages/hurd))
 
   (services
-   (modify-services %base-services+qemu-networking/hurd
-     (guix-service-type
-      config => (guix-configuration
-                 (inherit config)
-                 (guix %goonix))))))
+   (cons (simple-service 'hurdkit-rsa-archive-key activation-service-type
+                         (hurdkit-archive-key-activation
+                          (file-append %goonix "/bin/guix")))
+         (modify-services %base-services+qemu-networking/hurd
+           (guix-service-type
+            config => (guix-configuration
+                       (inherit config)
+                       (guix %goonix)
+                       ;; We generate the guest's own RSA-4096 key above.
+                       (generate-substitute-key? #f)))))))
