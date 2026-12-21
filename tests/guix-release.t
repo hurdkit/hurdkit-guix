@@ -254,10 +254,15 @@ fi
 if publish dev; then not_ok 'the default tag is never published'; else ok 'the default tag is never published'; fi
 
 # --- The released declarations ---
+# They must not read the building machine's key material (img/keys, a host
+# signing key) nor load the development declaration.  The guest's OWN
+# runtime path /etc/guix/signing-key.* is not host material: the guest
+# generates that pair itself at activation, so it is allowed here.
 unset GUIX
 found="$(grep -n -e 'img/keys' -e 'signing-key' -e '(load "hurd64.scm")' \
     "$REPO_ROOT/guix/hurd64-base.scm" "$REPO_ROOT/guix/hurd64-release.scm" \
-    "$REPO_ROOT/guix/hurd64-hurdkit-release.scm" | grep -v ';;' || true)"
+    "$REPO_ROOT/guix/hurd64-hurdkit-release.scm" | grep -v ';;' \
+    | grep -v '/etc/guix/signing-key' || true)"
 if [[ -z "$found" ]]; then
     ok 'the released declarations read no key and do not load guix/hurd64.scm'
 else
