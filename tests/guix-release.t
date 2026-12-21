@@ -189,6 +189,17 @@ if no_keys; then ok 'a system with the farm keys only and no SSH key passes'; el
 printf 'ssh-rsa AAAAC3fake root@hurd\n' > "$items/aaa-openssh-authorized-keys/root.pub"
 if no_keys; then not_ok 'an authorized SSH key is found'; else ok 'an authorized SSH key is found'; fi
 rm "$items/aaa-openssh-authorized-keys/root.pub"
+# A key of the building machine in the closure is caught whatever its type
+# (ours are RSA now; the released declarations never read img/keys).
+mkdir -p "$items/ccc-root_rsa.pub"
+printf '%s\n' "$items/ccc-root_rsa.pub" >> "$TEST_DIR/closure"
+if no_keys; then not_ok 'a builder RSA key file in the closure is found'; else ok 'a builder RSA key file in the closure is found'; fi
+rmdir "$items/ccc-root_rsa.pub"
+mkdir -p "$items/ccc-root_ed25519.pub"
+sed -i "s|ccc-root_rsa.pub|ccc-root_ed25519.pub|" "$TEST_DIR/closure"
+if no_keys; then not_ok 'a builder Ed25519 key file in the closure is found'; else ok 'a builder Ed25519 key file in the closure is found'; fi
+rmdir "$items/ccc-root_ed25519.pub"
+printf '%s\n' "$items/aaa-openssh-authorized-keys" "$items/bbb-acl" > "$TEST_DIR/closure"
 printf '(acl (entry (public-key (ecc (curve Ed25519) (q #AAAA#)))) (entry (public-key (ecc (curve Ed25519) (q #CCCC#)))))\n' > "$items/bbb-acl"
 if no_keys; then not_ok 'a trusted key that goonix does not ship is found'; else ok 'a trusted key that goonix does not ship (the host key) is found'; fi
 printf '(acl (entry (public-key (ecc (curve Ed25519) (q #AAAA#)))))\n' > "$items/bbb-acl"
