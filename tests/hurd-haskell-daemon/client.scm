@@ -59,12 +59,7 @@ wait_for() {
   done
 }
 wait_glob() {
-  while :; do
-    # Keep the wildcard OUTSIDE the quotes: ls would otherwise receive a
-    # literal "*" path, never match the peer's marker, and always time out.
-    for f in \"$1\"; do
-      if [ -e \"$f\" ]; then return 0; fi
-    done
+  while ! compgen -G \"$1\" >/dev/null 2>&1; do
     waited=$((waited + 1))
     if [ \"$waited\" -gt 120 ]; then
       echo \"GATE-WAIT-TIMEOUT waiting for $1\" >&2
