@@ -30,8 +30,15 @@ check() {
 # An SSH key of an account: a file name or a command line. Ed25519 and
 # ECDSA must not appear in that form; the host key type lines and the
 # deletion of the old host key files are not an account key.
+# Exceptions, each a use the rule allows, never a blanket skip of a file:
+#   - guix-release.t's `item=' line is the release gate's own grep, not a
+#     key it reads;
+#   - guix-release.t's ccc-root_ed25519.pub fixture is a REFUSAL case: the
+#     test asserts that check_no_builder_keys rejects a closure carrying
+#     that name. It exists to be rejected, so naming it here is the point.
 accounts="$(grep -n -E '(^|[^A-Za-z0-9_])[A-Za-z0-9_\{\$]*_(ed25519|ecdsa)(\.pub)?\b' "${files[@]}" |
-    grep -v 'guix-release\.t:[0-9]*: *item=' || true)"
+    grep -v 'guix-release\.t:[0-9]*: *item=' |
+    grep -v 'guix-release\.t:[0-9]*:.*ccc-root_ed25519\.pub' || true)"
 check 'no declaration, flake, script or test names an Ed25519 or ECDSA SSH key file' "$accounts"
 
 # Generating one. ssh-keygen -t must be rsa here, not an elliptic curve.
