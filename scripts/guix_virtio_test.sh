@@ -69,7 +69,7 @@ export GUIX_CPUS="${GUIX_CPUS:-2}"
 export SSH_KEY_DIR="${SSH_KEY_DIR:-$REPO_ROOT/img/keys}"
 export SSH_HOST="${SSH_HOST:-127.0.0.1}"
 # What the matrices read (see their docstrings).
-export SSH_PORT="$GUIX_SSH_PORT" SSH_KEY="$SSH_KEY_DIR/root_ed25519"
+export SSH_PORT="$GUIX_SSH_PORT" SSH_KEY="$SSH_KEY_DIR/root_rsa"
 export QEMU_LOG="$GUIX_DIR/$device.trace"
 export REUSE GDB="${GDB:-0}" RAM_MB="$GUIX_MEMORY"
 

@@ -109,8 +109,8 @@
               (permit-root-login 'prohibit-password)
               (password-authentication? #f)
               (authorized-keys
-               `(("root" ,(local-file "../img/keys/root_ed25519.pub"))
-                 ("peon" ,(local-file "../img/keys/peon_ed25519.pub")))))))
+               `(("root" ,(local-file "../img/keys/root_rsa.pub"))
+                 ("peon" ,(local-file "../img/keys/peon_rsa.pub")))))))
    (modify-services %base-services
      (delete mingetty-service-type)
      (console-font-service-type config =>

@@ -315,7 +315,7 @@ check_no_builder_keys() {
     # The first column of guix size's table: the items, by absolute name.
     closure="$("$GUIX" size "$system" | awk '$1 ~ /^\// {print $1}')"
     [[ -n "$closure" ]] || die "could not list the closure of $system"
-    item="$(grep -E -- '-(host-signing-key\.pub|[a-z]+_ed25519\.pub)$' <<<"$closure" || true)"
+    item="$(grep -E -- '-(host-signing-key\.pub|[a-z]+_(ed25519|ecdsa)\.pub)$' <<<"$closure" || true)"
     [[ -z "$item" ]] || die "the released system contains a key of the building machine: $item"
     # sshd's directory of authorized keys exists, and has to be empty.
     for item in $(grep -E -- '-openssh-authorized-keys$' <<<"$closure" || true); do

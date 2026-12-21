@@ -5,8 +5,8 @@
 ;;     guix system image --image-type=hurd64-qcow2 guix/hurd64.scm
 ;;
 ;; The system is guix/hurd64-base.scm with key-based SSH. The public SSH
-;; keys of the accounts are read from img/keys/ (root_ed25519.pub and
-;; peon_ed25519.pub). guix/hurd64-release.scm is the released image, which
+;; keys of the accounts are read from img/keys/ (root_rsa.pub and
+;; peon_rsa.pub). guix/hurd64-release.scm is the released image, which
 ;; has nothing of the building machine.
 
 (use-modules (gnu))
@@ -32,8 +32,8 @@
                    (permit-root-login 'prohibit-password)
                    (password-authentication? #f)
                    (authorized-keys
-                    `(("root" ,(local-file "../img/keys/root_ed25519.pub"))
-                      ("peon" ,(local-file "../img/keys/peon_ed25519.pub"))))))
+                    `(("root" ,(local-file "../img/keys/root_rsa.pub"))
+                      ("peon" ,(local-file "../img/keys/peon_rsa.pub"))))))
          (modify-services (operating-system-user-services %base)
            (guix-service-type
             config => (guix-configuration

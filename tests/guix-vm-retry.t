@@ -19,8 +19,8 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$TEST_DIR/bin" "$TEST_DIR/guix" "$TEST_DIR/keys"
-printf 'fake private key\n' > "$TEST_DIR/keys/root_ed25519"
-chmod 600 "$TEST_DIR/keys/root_ed25519"
+printf 'fake private key\n' > "$TEST_DIR/keys/root_rsa"
+chmod 600 "$TEST_DIR/keys/root_rsa"
 qemu-img create -q -f qcow2 "$TEST_DIR/guix/hurd64.base.qcow2" 16M
 
 for tool in qemu-img sha256sum; do
@@ -284,11 +284,11 @@ fi
 # reference and refused for a file declaration; a guix whose flake command
 # fails is refused for a flake reference too.
 mkdir -p "$TEST_DIR/flake-bin" "$TEST_DIR/flake-keys" "$TEST_DIR/noflake-bin"
-printf 'ssh-ed25519 root-test\n' > "$TEST_DIR/flake-keys/root_ed25519.pub"
-printf 'ssh-ed25519 peon-test\n' > "$TEST_DIR/flake-keys/peon_ed25519.pub"
-printf 'fake private key\n' > "$TEST_DIR/flake-keys/root_ed25519"
-printf 'fake private key\n' > "$TEST_DIR/flake-keys/peon_ed25519"
-chmod 600 "$TEST_DIR/flake-keys/root_ed25519" "$TEST_DIR/flake-keys/peon_ed25519"
+printf 'ssh-rsa root-test\n' > "$TEST_DIR/flake-keys/root_rsa.pub"
+printf 'ssh-rsa peon-test\n' > "$TEST_DIR/flake-keys/peon_rsa.pub"
+printf 'fake private key\n' > "$TEST_DIR/flake-keys/root_rsa"
+printf 'fake private key\n' > "$TEST_DIR/flake-keys/peon_rsa"
+chmod 600 "$TEST_DIR/flake-keys/root_rsa" "$TEST_DIR/flake-keys/peon_rsa"
 qemu-img create -q -f qcow2 "$TEST_DIR/flake-store-image" 16M
 cat > "$TEST_DIR/flake-bin/guix" <<'SH'
 #!/usr/bin/env bash
@@ -390,9 +390,9 @@ PATH="$TEST_DIR/bin:$PATH" GUIX_DIR="$TEST_DIR/newkeys-guix" \
     GUIX_OS="$TEST_DIR/newkeys-os/os.scm" SSH_KEY_DIR="$TEST_DIR/newkeys" \
     bash "$REPO_ROOT/scripts/guix_vm.sh" image > "$TEST_DIR/newkeys-output" 2>&1
 set -e
-if [[ -f "$TEST_DIR/newkeys/root_ed25519" && -f "$TEST_DIR/newkeys/peon_ed25519.pub" ]] &&
-   [[ "$(ssh-keygen -y -f "$TEST_DIR/newkeys/peon_ed25519" | cut -d' ' -f1,2)" == "$(cut -d' ' -f1,2 "$TEST_DIR/newkeys/peon_ed25519.pub")" ]] &&
-   [[ "$(stat -c %a "$TEST_DIR/newkeys/root_ed25519")" == 600 ]]; then
+if [[ -f "$TEST_DIR/newkeys/root_rsa" && -f "$TEST_DIR/newkeys/peon_rsa.pub" ]] &&
+   [[ "$(ssh-keygen -y -f "$TEST_DIR/newkeys/peon_rsa" | cut -d' ' -f1,2)" == "$(cut -d' ' -f1,2 "$TEST_DIR/newkeys/peon_rsa.pub")" ]] &&
+   [[ "$(stat -c %a "$TEST_DIR/newkeys/root_rsa")" == 600 ]]; then
     ok 'image creates missing account SSH keys'
 else
     not_ok 'image did not create the account SSH keys'

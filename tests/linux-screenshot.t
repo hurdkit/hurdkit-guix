@@ -43,13 +43,13 @@ check_numbered() {
 check_numbered 'accelerated guest screenshot succeeds' test "$rc" = 0
 check_numbered 'guest capture uses niri screenshot IPC' grep -q 'niri msg action screenshot-screen' "$TEST_DIR/ssh-command"
 check_numbered 'guest capture discovers the niri IPC socket' grep -q 'NIRI_SOCKET' "$TEST_DIR/ssh-command"
-check_numbered 'host transfer uses the peon SSH identity' grep -q 'peon_ed25519' "$TEST_DIR/scp-command"
+check_numbered 'host transfer uses the peon SSH identity' grep -q 'peon_rsa' "$TEST_DIR/scp-command"
 check_numbered 'host conversion produces PPM' grep -q 'ppm' "$TEST_DIR/magick-command"
 check_numbered 'requested output file is returned' grep -q "$TEST_DIR/result.ppm" "$TEST_DIR/output"
 echo "1..$number"
 [[ "$rc" == 0 ]] || { sed 's/^/# /' "$TEST_DIR/output"; exit 1; }
 grep -q 'niri msg action screenshot-screen' "$TEST_DIR/ssh-command" &&
 grep -q 'NIRI_SOCKET' "$TEST_DIR/ssh-command" &&
-grep -q 'peon_ed25519' "$TEST_DIR/scp-command" &&
+grep -q 'peon_rsa' "$TEST_DIR/scp-command" &&
 grep -q 'ppm' "$TEST_DIR/magick-command" &&
 grep -q "$TEST_DIR/result.ppm" "$TEST_DIR/output"

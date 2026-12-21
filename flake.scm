@@ -61,8 +61,8 @@
       (operating-system
         (inherit os)
         (services
-         (let ((root (required-key "root_ed25519" 'root-public-key))
-               (peon (required-key "peon_ed25519" 'peon-public-key))
+         (let ((root (required-key "root_rsa" 'root-public-key))
+               (peon (required-key "peon_rsa" 'peon-public-key))
                (host (and host? (option-value 'host-signing-key))))
            (modify-services (operating-system-user-services os)
              (openssh-service-type
