@@ -230,21 +230,34 @@ qemu_command() {
     # GUIX_ROOT_DISK: how the root disk is attached.  Default "ide" (-hda).
     # "virtio-blk" attaches it as virtio-blk-pci at slot 0x5, whose q35
     # INTx line (PIRQ A, IRQ 10 per Hurdkit's hurd_vm.sh) no other device
-    # shares; the e1000 is then pinned to 0x6 (a different PIRQ) so the
-    # lines stay unshared.
+    # shares.  The NIC is then pinned to slot 0x6 (PIRQ B), whether it is
+    # the default e1000 or GUIX_NIC=virtio's virtio-net-pci.
     local -a rootdisk net
+    local nic_addr=
     case "${GUIX_ROOT_DISK:-ide}" in
         ide)
             rootdisk=(-hda "$disk")
-            net=(-device "e1000,netdev=net0")
             ;;
         virtio-blk)
             rootdisk=(-drive "if=none,id=root,file=$disk,format=qcow2,cache=writeback"
                       -device "virtio-blk-pci,drive=root,disable-legacy=off,addr=0x5")
-            net=(-device "e1000,netdev=net0,addr=0x6")
+            nic_addr=,addr=0x6
             ;;
         *)
             die "GUIX_ROOT_DISK must be 'ide' or 'virtio-blk', not '${GUIX_ROOT_DISK}'"
+            ;;
+    esac
+    # GUIX_NIC selects the network card.  "e1000" is the existing default;
+    # "virtio" uses the legacy-capable virtio-net transport on net0.
+    case "${GUIX_NIC:-e1000}" in
+        e1000)
+            net=(-device "e1000,netdev=net0$nic_addr")
+            ;;
+        virtio)
+            net=(-device "virtio-net-pci,netdev=net0,disable-legacy=off$nic_addr")
+            ;;
+        *)
+            die "GUIX_NIC must be 'e1000' or 'virtio', not '${GUIX_NIC}'"
             ;;
     esac
     "$QEMU_SYSTEM" -M q35 "${accel[@]}" -m "$GUIX_MEMORY" "${cpus[@]}" \

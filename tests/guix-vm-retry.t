@@ -190,6 +190,68 @@ else
     sed 's/^/# /' "$args_dir/invalid"
     failures=1
 fi
+# GUIX_NIC changes only the NIC model; the user-mode backend and its SSH
+# forwarding stay identical.  virtio-net retains the legacy transport spoken
+# by the Hurd driver.  Together with a virtio root disk, slot 0x6 is PIRQ B,
+# distinct from the disk's slot 0x5 / PIRQ A, so the INTx lines are unshared.
+nic_args() {
+    local output="$1"
+    shift
+    env -u GUIX_NIC -u GUIX_ROOT_DISK "$@" \
+        PATH="$TEST_DIR/bin:$PATH" GUIX_DIR="$TEST_DIR/guix" \
+        QEMU_SYSTEM="$TEST_DIR/bin/record-qemu" \
+        bash -c 'repo="$1"; GUIX_SCRIPT_DIR="$repo/scripts" GUIX_REPO_ROOT="$repo" source <(sed "/^command=/,\$d" "$repo/scripts/guix_vm.sh"); qemu_command test.qcow2 -display none' \
+        _ "$REPO_ROOT" > "$output" 2>&1
+}
+set +e
+nic_args "$args_dir/nic-default"
+default_nic_rc=$?
+nic_args "$args_dir/nic-e1000" GUIX_NIC=e1000
+e1000_rc=$?
+nic_args "$args_dir/nic-virtio" GUIX_NIC=virtio
+virtio_nic_rc=$?
+nic_args "$args_dir/nic-invalid" GUIX_NIC=bogus
+invalid_nic_rc=$?
+nic_args "$args_dir/nic-both" GUIX_NIC=virtio GUIX_ROOT_DISK=virtio-blk
+both_rc=$?
+set -e
+if (( default_nic_rc == 0 && e1000_rc == 0 )) &&
+   [[ "$(sed -n '/^-device$/{n;p;}' "$args_dir/nic-default" | head -n 1)" == e1000,netdev=net0 ]] &&
+   [[ "$(sed -n '/^-device$/{n;p;}' "$args_dir/nic-e1000" | head -n 1)" == e1000,netdev=net0 ]]; then
+    ok 'the default NIC remains e1000 on net0'
+else
+    not_ok 'the default NIC changed'
+    sed 's/^/# /' "$args_dir/nic-default" "$args_dir/nic-e1000"
+    failures=1
+fi
+if (( virtio_nic_rc == 0 )) &&
+   [[ "$(sed -n '/^-device$/{n;p;}' "$args_dir/nic-virtio" | head -n 1)" == virtio-net-pci,netdev=net0,disable-legacy=off ]] &&
+   [[ "$(sed -n '/^-netdev$/{n;p;}' "$args_dir/nic-virtio")" == user,id=net0,hostfwd=tcp:127.0.0.1:2223-:2222 ]] &&
+   ! grep -Fq 'e1000' "$args_dir/nic-virtio"; then
+    ok 'virtio-net uses legacy transport and preserves SSH forwarding'
+else
+    not_ok 'virtio-net did not construct the expected NIC and netdev'
+    sed 's/^/# /' "$args_dir/nic-virtio"
+    failures=1
+fi
+if (( invalid_nic_rc != 0 )) &&
+   grep -Fq "GUIX_NIC must be 'e1000' or 'virtio', not 'bogus'" "$args_dir/nic-invalid"; then
+    ok 'an unknown NIC is refused with its value'
+else
+    not_ok 'an unknown NIC was not refused correctly'
+    sed 's/^/# /' "$args_dir/nic-invalid"
+    failures=1
+fi
+if (( both_rc == 0 )) &&
+   grep -F -x -A1 -- '-device' "$args_dir/nic-both" | grep -Fxq 'virtio-blk-pci,drive=root,disable-legacy=off,addr=0x5' &&
+   grep -F -x -A1 -- '-device' "$args_dir/nic-both" | grep -Fxq 'virtio-net-pci,netdev=net0,disable-legacy=off,addr=0x6' &&
+   [[ "$(sed -n '/^-netdev$/{n;p;}' "$args_dir/nic-both")" == user,id=net0,hostfwd=tcp:127.0.0.1:2223-:2222 ]]; then
+    ok 'virtio root and virtio-net compose on distinct unshared INTx slots'
+else
+    not_ok 'virtio root and virtio-net did not compose on slots 0x5 and 0x6'
+    sed 's/^/# /' "$args_dir/nic-both"
+    failures=1
+fi
 if [[ "$(sed -n '/^-fsdev$/{n;p;}' "$TEST_DIR/qemu-1.argv")" == 'local,id=hostshare,path=/tmp/a path,security_model=none' ]] &&
    [[ "$(sed -n '/^-device$/{n;p;}' "$TEST_DIR/qemu-1.argv" | tail -n 1)" == 'virtio-9p-pci,fsdev=hostshare,mount_tag=hostshare' ]]; then
     ok 'the start entry point preserves complete virtio arguments'
