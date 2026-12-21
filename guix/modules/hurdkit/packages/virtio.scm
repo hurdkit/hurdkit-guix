@@ -16,7 +16,7 @@
   #:use-module (hurdkit packages hurd)
   #:use-module (hurdkit utils))
 
-(define %virtio-commit "40573eb61ea3a6b7bd6477079e392296ffe934c2")
+(define %virtio-commit "9939365b4ec75e459765104f9d4e2f841dab1445")
 
 ;; These are source/header inputs to a cross build, not a native Hurd toolchain.
 ;; In particular the Hurd core-header union contains the .defs consumed by MIG.
@@ -70,7 +70,7 @@ directory is the one of Hurdkit's Hurd.")
              (commit %virtio-commit)))
        (file-name (git-file-name name version))
        (sha256
-        (base32 "1rk0vqjnzjafl4mpsq5nbl88f5s9rpa2qw25s1gx5mb9vsyll3d0"))))
+        (base32 "0s45liic8rnnca6q988apks49lqvrfdqz3ckb6vrb9bj24hbfhb6"))))
     (build-system gnu-build-system)
     (arguments
      (list
