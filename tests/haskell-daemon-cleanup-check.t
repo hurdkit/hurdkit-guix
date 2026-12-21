@@ -63,6 +63,7 @@ check 'the actual builder barrier runs and sees its peer marker' \
       # shellcheck disable=SC1091
       source <(sed -n "/^wait_glob()/,/^}/p" "$work/builder.sh")
       : > "$work/starts-Q-123"
+      slp=sleep
       waited=0
       wait_glob "$work/starts-Q-*"' _ "$CLIENT"
 check 'the actual builder barrier refuses a missing marker' \
@@ -73,6 +74,7 @@ check 'the actual builder barrier refuses a missing marker' \
           sed "1d; \$d; s/\\\\\"/\"/g; s/\\\\n/\\n/g" > "$work/builder.sh"
       # shellcheck disable=SC1091
       source <(sed -n "/^wait_glob()/,/^}/p" "$work/builder.sh")
+      slp=sleep
       waited=120
       out="$(wait_glob "$work/starts-NONE-*" 2>&1)"
       [[ "$out" == *GATE-WAIT-TIMEOUT* ]]' _ "$CLIENT"
