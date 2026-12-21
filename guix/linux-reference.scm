@@ -5,7 +5,7 @@
 
 (use-modules (gnu) (gnu system image))
 (use-service-modules base desktop networking ssh)
-(use-package-modules admin bash gl terminals vulkan window-management)
+(use-package-modules admin bash gl ssh terminals vulkan window-management)
 
 ;; Vulkan applications use Mesa's ICD manifest directly. The loader's
 ;; XDG_DATA_DIRS path is not sufficient for this system profile.
@@ -108,9 +108,33 @@
               (port-number 2222)
               (permit-root-login 'prohibit-password)
               (password-authentication? #f)
+              (generate-host-keys? #f)
+              (extra-content
+               "HostKey /etc/ssh/ssh_host_rsa_key
+HostKeyAlgorithms rsa-sha2-512,rsa-sha2-256")
               (authorized-keys
                `(("root" ,(local-file "../img/keys/root_rsa.pub"))
-                 ("peon" ,(local-file "../img/keys/peon_rsa.pub")))))))
+                 ("peon" ,(local-file "../img/keys/peon_rsa.pub"))))))
+    ;; The one RSA host key, as guix/hurd64.scm: ssh-keygen -A would make
+    ;; every type it knows. The openssh package of this declaration is used.
+    (simple-service 'hurdkit-rsa-ssh-host-key activation-service-type
+      (with-imported-modules '((guix build utils))
+        #~(begin
+            (use-modules (guix build utils))
+            (mkdir-p "/etc/ssh")
+            (unless (file-exists? "/etc/ssh/ssh_host_rsa_key")
+              (invoke #$(file-append openssh-sans-x "/bin/ssh-keygen")
+                      "-q" "-t" "rsa" "-b" "4096" "-N" ""
+                      "-f" "/etc/ssh/ssh_host_rsa_key"))
+            (for-each (lambda (name)
+                        (let ((private (string-append "/etc/ssh/" name)))
+                          (when (file-exists? private)
+                            (delete-file private))
+                          (let ((public (string-append private ".pub")))
+                            (when (file-exists? public)
+                              (delete-file public)))))
+                      '("ssh_host_ecdsa_key" "ssh_host_ed25519_key"
+                        "ssh_host_mldsa44_ed25519_key"))))))
    (modify-services %base-services
      (delete mingetty-service-type)
      (console-font-service-type config =>
