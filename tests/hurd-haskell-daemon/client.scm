@@ -59,7 +59,10 @@ wait_for() {
   done
 }
 wait_glob() {
-  while ! compgen -G \"$1\" >/dev/null 2>&1; do
+  while :; do
+    for f in $1; do
+      [ -e \"$f\" ] && return 0
+    done
     waited=$((waited + 1))
     if [ \"$waited\" -gt 120 ]; then
       echo \"GATE-WAIT-TIMEOUT waiting for $1\" >&2
