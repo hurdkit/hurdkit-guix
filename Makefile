@@ -95,6 +95,16 @@ guix-reset-state:
 guix-screenshot:
 	@$(GUIX_VM) screenshot
 
+# --- The Haskell daemon guest (guix/hurd64-haskell-daemon-hurdkit.scm):
+# builds the image, boots it, runs the Haskell guix-daemon gate: service
+# identity, simultaneous clients, failed build and retry, client
+# cancellation, store and daemon survival, clean halt. ---
+
+.PHONY: haskell-daemon-check
+
+haskell-daemon-check:
+	@bash scripts/haskell_daemon_check.sh
+
 # --- The Haskell probe guest (guix/hurd64-haskell-probe.scm): builds
 # the image, boots it and runs the runtime probe under the VM-limit
 # launcher. ---
