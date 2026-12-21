@@ -9,7 +9,7 @@ trap 'rm -rf "$TEST_DIR"' EXIT
 export XDG_RUNTIME_DIR="$TEST_DIR/run"
 mkdir -p "$XDG_RUNTIME_DIR"
 mkdir "$TEST_DIR/bin" "$TEST_DIR/keys"
-printf 'synthetic key\n' > "$TEST_DIR/keys/root_ed25519"
+printf 'synthetic key\n' > "$TEST_DIR/keys/root_rsa"
 cat > "$TEST_DIR/bin/ssh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' -- "$@" >> "$TEST_DIR/ssh-calls"

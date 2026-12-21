@@ -5,11 +5,11 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/hurdkit-guix-image.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin" "$work/guix" "$work/keys" "$work/out"
-printf 'ssh-ed25519 test\n' > "$work/keys/root_ed25519.pub"
-printf 'ssh-ed25519 test\n' > "$work/keys/peon_ed25519.pub"
+printf 'ssh-rsa test\n' > "$work/keys/root_rsa.pub"
+printf 'ssh-rsa test\n' > "$work/keys/peon_rsa.pub"
 printf 'public host signing key\n' > "$work/host-signing-key.pub"
-printf 'synthetic identity\n' > "$work/keys/root_ed25519"
-printf 'synthetic identity\n' > "$work/keys/peon_ed25519"
+printf 'synthetic identity\n' > "$work/keys/root_rsa"
+printf 'synthetic identity\n' > "$work/keys/peon_rsa"
 : > "$work/declaration.scm"
 printf 'synthetic image\n' > "$work/store-image"
 
@@ -74,8 +74,8 @@ check 'a flake reference is passed to guix without a file check' \
     bash -c 'test "$(tail -n 1 "$1")" = "$3#hurd64" &&
         ! grep -q -- "--load-path=" "$1" &&
         grep -qx -- "--image-type=hurd64-qcow2" "$1" &&
-        grep -Fxq -- "--option=root-public-key=$(cat "$2/keys/root_ed25519.pub")" "$1" &&
-        grep -Fxq -- "--option=peon-public-key=$(cat "$2/keys/peon_ed25519.pub")" "$1" &&
+        grep -Fxq -- "--option=root-public-key=$(cat "$2/keys/root_rsa.pub")" "$1" &&
+        grep -Fxq -- "--option=peon-public-key=$(cat "$2/keys/peon_rsa.pub")" "$1" &&
         grep -Fxq -- "--option=host-signing-key=$(cat "$2/host-signing-key.pub")" "$1"' \
     _ "$work/calls" "$work" "$REPO_ROOT"
 check 'make preserves a flake reference as the image source' \

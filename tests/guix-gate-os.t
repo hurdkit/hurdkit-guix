@@ -8,10 +8,10 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/hurdkit-guix-gate-os.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin" "$work/keys"
-printf 'ssh-ed25519 root-test\n' > "$work/keys/root_ed25519.pub"
-printf 'ssh-ed25519 peon-test\n' > "$work/keys/peon_ed25519.pub"
-printf 'synthetic\n' > "$work/keys/root_ed25519"
-printf 'synthetic\n' > "$work/keys/peon_ed25519"
+printf 'ssh-rsa root-test\n' > "$work/keys/root_rsa.pub"
+printf 'ssh-rsa peon-test\n' > "$work/keys/peon_rsa.pub"
+printf 'synthetic\n' > "$work/keys/root_rsa"
+printf 'synthetic\n' > "$work/keys/peon_rsa"
 printf 'public host key\n' > "$work/host.pub"
 printf 'synthetic image\n' > "$work/store-image"
 
@@ -154,8 +154,8 @@ for spec in "stage1_check.sh:hurd64-platform:2226" "stage2_check.sh:hurd64-wayla
     run_gate "$script" "$REPO_ROOT#$name" "$dir"
     check "$script passes an outside flake reference with key options" \
         bash -c 'test "$(tail -n 1 "$1")" = "$2#$3" &&
-            grep -Fxq -- "--option=root-public-key=$(cat "$4/keys/root_ed25519.pub")" "$1" &&
-            grep -Fxq -- "--option=peon-public-key=$(cat "$4/keys/peon_ed25519.pub")" "$1" &&
+            grep -Fxq -- "--option=root-public-key=$(cat "$4/keys/root_rsa.pub")" "$1" &&
+            grep -Fxq -- "--option=peon-public-key=$(cat "$4/keys/peon_rsa.pub")" "$1" &&
             grep -Fxq -- "--option=host-signing-key=$(cat "$4/host.pub")" "$1"' \
         _ "$work/calls" "$REPO_ROOT" "$name" "$work"
     run_gate "$script" "" "$dir"
@@ -171,8 +171,8 @@ dir="$work/drivers"
 run_gate "guix_virtio_test.sh" "$REPO_ROOT#hurd64-drivers" "$dir" "9p"
 check 'guix_virtio_test.sh passes an outside flake reference with key options' \
     bash -c 'test "$(tail -n 1 "$1")" = "$2#hurd64-drivers" &&
-        grep -Fxq -- "--option=root-public-key=$(cat "$3/keys/root_ed25519.pub")" "$1" &&
-        grep -Fxq -- "--option=peon-public-key=$(cat "$3/keys/peon_ed25519.pub")" "$1"' \
+        grep -Fxq -- "--option=root-public-key=$(cat "$3/keys/root_rsa.pub")" "$1" &&
+        grep -Fxq -- "--option=peon-public-key=$(cat "$3/keys/peon_rsa.pub")" "$1"' \
     _ "$work/calls" "$REPO_ROOT" "$work"
 run_gate "guix_virtio_test.sh" "" "$dir" "9p"
 check 'guix_virtio_test.sh defaults to its own file declaration' \

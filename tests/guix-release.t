@@ -186,7 +186,7 @@ no_keys() {
         check_no_builder_keys "$2" "$3"' _ "$REPO_ROOT" "$items/system" "$partition" 2>"$TEST_DIR/keys.err"
 }
 if no_keys; then ok 'a system with the farm keys only and no SSH key passes'; else not_ok 'a clean system passes' "$(cat "$TEST_DIR/keys.err")"; fi
-printf 'ssh-ed25519 AAAAC3fake root@hurd\n' > "$items/aaa-openssh-authorized-keys/root.pub"
+printf 'ssh-rsa AAAAC3fake root@hurd\n' > "$items/aaa-openssh-authorized-keys/root.pub"
 if no_keys; then not_ok 'an authorized SSH key is found'; else ok 'an authorized SSH key is found'; fi
 rm "$items/aaa-openssh-authorized-keys/root.pub"
 printf '(acl (entry (public-key (ecc (curve Ed25519) (q #AAAA#)))) (entry (public-key (ecc (curve Ed25519) (q #CCCC#)))))\n' > "$items/bbb-acl"

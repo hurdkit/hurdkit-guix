@@ -30,9 +30,9 @@ chmod 700 "$work/home" "$work/config" "$work/vault"
 export HOME="$work/home" XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache"
 export GUIX_SECRETS_TEST_TMPDIR="$work"
 identity="$work/identity"
-ssh-keygen -q -t ed25519 -N '' -f "$identity"
+ssh-keygen -q -t ed25519 -N '' -f "$identity"  # the vault identity (guix secrets reads Ed25519 only), not a guest SSH key
 checkout_status="$(git status --porcelain)"
-checkout_keys="$(for file in img/keys/root_ed25519.pub img/keys/peon_ed25519.pub; do
+checkout_keys="$(for file in img/keys/root_rsa.pub img/keys/peon_rsa.pub; do
     [[ -f "$file" ]] && sha256sum "$file"
 done)"
 checkout_options=
@@ -85,8 +85,8 @@ check 'the vault writes public local options' test -s flake.local.scm
 # The ignored public files in the copy give the established -f path the same
 # public halves as the flake's local options. No private key is read here.
 mkdir -p img/keys
-cp .guix-local-secrets/root.pub img/keys/root_ed25519.pub
-cp .guix-local-secrets/peon.pub img/keys/peon_ed25519.pub
+cp .guix-local-secrets/root.pub img/keys/root_rsa.pub
+cp .guix-local-secrets/peon.pub img/keys/peon_rsa.pub
 check 'the local options contain no private key' \
     bash -c '! grep -Eq "PRIVATE KEY|AGE-SECRET-KEY-" "$1"' _ flake.local.scm
 if [[ -f /etc/guix/signing-key.pub ]]; then
@@ -120,7 +120,7 @@ check 'command-line and local public key options give one derivation' bash -c '
     cmp "$2/image" "$2/options-image" || exit' _ "$GUIX" "$work"
 check 'an explicit key option takes precedence over local options' bash -c '
     cp flake.local.scm "$2/local-options" || exit
-    sed -i "s/ssh-ed25519 /ssh-rsa /" flake.local.scm
+    sed -i "s/ssh-rsa /ssh-rsa-CHANGED /" flake.local.scm
     args=(--option=root-public-key="$(cat .guix-local-secrets/root.pub)"
           --option=peon-public-key="$(cat .guix-local-secrets/peon.pub)")
     if [[ -f /etc/guix/signing-key.pub ]]; then
@@ -161,7 +161,7 @@ check 'missing public key options are named in the error' bash -c '
         exit 1
     fi
     grep -q "root-public-key" "$2/empty-error" &&
-        grep -q "root_ed25519" "$2/empty-error"
+        grep -q "root_rsa" "$2/empty-error"
     status=$?
     mv "$2/options" flake.local.scm
     exit "$status"' _ "$GUIX" "$work"
@@ -180,7 +180,7 @@ check 'no private key is tracked' bash -c '
 check 'the checkout and its local public files are unchanged' bash -c '
     cd "$1" || exit
     test "$(git status --porcelain)" = "$2" || exit
-    test "$(for file in img/keys/root_ed25519.pub img/keys/peon_ed25519.pub; do
+    test "$(for file in img/keys/root_rsa.pub img/keys/peon_rsa.pub; do
         [[ -f "$file" ]] && sha256sum "$file"
     done)" = "$3" || exit
     options=

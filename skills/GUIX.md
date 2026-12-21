@@ -68,8 +68,8 @@ guix system image --image-type=hurd64-qcow2 guix/hurd64.scm
 ```
 
 The declaration reads the accounts' public keys from `img/keys/`
-(`root_ed25519.pub`, `peon_ed25519.pub`); `ssh-keygen -q -t ed25519 -N ''
--f img/keys/root_ed25519` creates a missing pair, and `bash
+(`root_rsa.pub`, `peon_rsa.pub`); `ssh-keygen -q -t rsa -b 4096 -N ''
+-f img/keys/root_rsa` creates a missing pair, and `bash
 scripts/guix_vm.sh keys` every missing one.
 
 `guix system image` prints the image in the store: a read-only, compressed
@@ -81,7 +81,7 @@ it:
 qemu-system-x86_64 -M q35 -enable-kvm -m 2048 -snapshot -hda IMAGE \
     -device e1000,netdev=net0 \
     -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2223-:2222 -nographic
-ssh -i img/keys/root_ed25519 -p 2223 root@127.0.0.1 guix --version
+ssh -i img/keys/root_rsa -p 2223 root@127.0.0.1 guix --version
 ```
 
 The guest's `guix --version` prints the same goonix line as on the host.
@@ -108,8 +108,8 @@ keys fails with an error that names the option; the shell needs none.
 
 ```sh
 make GUIX_OS=.#hurd64 guix-image
-guix flake show --option=root-public-key="$(cat img/keys/root_ed25519.pub)" \
-    --option=peon-public-key="$(cat img/keys/peon_ed25519.pub)"
+guix flake show --option=root-public-key="$(cat img/keys/root_rsa.pub)" \
+    --option=peon-public-key="$(cat img/keys/peon_rsa.pub)"
 ```
 
 For a flake reference, `guix_vm.sh image` passes the contents of

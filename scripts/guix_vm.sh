@@ -129,7 +129,7 @@ ssh_login_options() {
     local user="$1" key
     case "$GUIX_LOGIN" in
         key)
-            key="$SSH_KEY_DIR/${user}_ed25519"
+            key="$SSH_KEY_DIR/${user}_rsa"
             # IdentitiesOnly and IdentityAgent=none: offer this key and
             # nothing else. ssh would otherwise try every key of a running
             # agent first, and sshd closes the connection after six failed
@@ -249,11 +249,11 @@ ensure_keys() {
     mkdir -p "$SSH_KEY_DIR"
     chmod 700 "$SSH_KEY_DIR"
     for account in root peon; do
-        key="$SSH_KEY_DIR/${account}_ed25519"
+        key="$SSH_KEY_DIR/${account}_rsa"
         if [[ ! -f "$key" ]]; then
             need ssh-keygen
             echo "guix_vm: generating the SSH key of $account"
-            ssh-keygen -q -t ed25519 -N "" -C "$account@hurd" -f "$key"
+            ssh-keygen -q -t rsa -b 4096 -N "" -C "$account@hurd" -f "$key"
         fi
         chmod 600 "$key"
         [[ -f "$key.pub" ]] || ssh-keygen -y -f "$key" > "$key.pub"
@@ -312,8 +312,8 @@ would be corrupt on top of a new one. Remove it first: make guix-reset-state"
     # shellcheck disable=SC2086
     if [[ -n "$flake_reference" ]]; then
         local -a flake_options=(
-            "--option=root-public-key=$(cat "$SSH_KEY_DIR/root_ed25519.pub")"
-            "--option=peon-public-key=$(cat "$SSH_KEY_DIR/peon_ed25519.pub")"
+            "--option=root-public-key=$(cat "$SSH_KEY_DIR/root_rsa.pub")"
+            "--option=peon-public-key=$(cat "$SSH_KEY_DIR/peon_rsa.pub")"
         )
         if [[ -f "$GUIX_HOST_SIGNING_KEY" ]]; then
             flake_options+=("--option=host-signing-key=$(cat "$GUIX_HOST_SIGNING_KEY")")

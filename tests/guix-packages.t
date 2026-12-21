@@ -43,7 +43,7 @@ done
 # make guix-image creates; the released ones and their base do not, and
 # are evaluated without them.
 skip_systems=
-[[ -f img/keys/root_ed25519.pub && -f img/keys/peon_ed25519.pub ]] ||
+[[ -f img/keys/root_rsa.pub && -f img/keys/peon_rsa.pub ]] ||
     skip_systems="no img/keys yet (make guix-image creates them)"
 reads_keys() {
     [[ "$1" == guix/hurd64.scm ]] ||
