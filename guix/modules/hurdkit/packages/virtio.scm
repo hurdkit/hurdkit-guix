@@ -100,6 +100,35 @@ directory is the one of Hurdkit's Hurd.")
           (add-before 'build 'clean-generated-files
             (lambda* (#:key make-flags #:allow-other-keys)
               (apply invoke "make" (append make-flags (list "clean")))))
+          (add-after 'build 'build-virtio-blk-static
+            (lambda* (#:key inputs make-flags #:allow-other-keys)
+              ;; The bootstrap disk server: a statically linked
+              ;; virtio-blk with the libmachdev adapter, the way
+              ;; hurdkit's toolchain target links it.  The objects are the
+              ;; datapath ones plus virtio-blk-machdev.o, NOT the libports
+              ;; translator objects (virtio-blk-serve.o, virtio-serve.o,
+              ;; deviceServer.o, notifyServer.o), whose trivfs hooks and
+              ;; ds_device_* symbols would collide with libmachdev's.
+              (let ((cc (string-append #$(cc-for-target)))
+                    (hurdlib (string-append (assoc-ref inputs "hurd") "/lib"))
+                    (pcilib (string-append (assoc-ref inputs "libpciaccess-static") "/lib"))
+                    (objs '("virtio-blk" "virtio-blk-dev" "virtio-blk-req"
+                            "virtio-blk-hurd" "virtio-blk-machdev" "virtio-pool"
+                            "virtio-pci" "virtio-pci-modern" "virtio-queue")))
+                (apply invoke "make"
+                       (append make-flags (list "legacy/virtio-blk-machdev.o")))
+                (apply invoke cc "-static"
+                       (string-append "-L" hurdlib)
+                       (string-append "-L" pcilib)
+                       (append
+                        (map (lambda (o) (string-append "legacy/" o ".o")) objs)
+                        (list "-o" "virtio-blk.static" "-pthread"
+                              "-Wl,--start-group"
+                              "-lmachdev" "-lshouldbeinlibc" "-lihash"
+                              "-lports" "-liohelp" "-lfshelp"
+                              "-ltrivfs" "-lpciaccess"
+                              "-lhurduser" "-lmachuser" "-lirqhelp"
+                              "-Wl,--end-group"))))))
           (replace 'install
             (lambda _
               (let ((bin (string-append #$output "/bin"))
@@ -113,6 +142,9 @@ directory is the one of Hurdkit's Hurd.")
                    "virtio-net" "vnet-client" "virtio-gpu" "virtio-input"
                    "virtio-serial" "vser-client" "virtio-vsock"
                    "vvsock-client" "virtio-modern-test"))
+                ;; The bootstrap disk server, linked statically with the
+                ;; libmachdev adapter (built in the phase above).
+                (install-file "virtio-blk.static" bin)
                 ;; The console-client modules.  The console client loads
                 ;; $driver$CONSOLE_SONAME_SUFFIX from this directory
                 ;; (console-client/Makefile), with the driver name and the
