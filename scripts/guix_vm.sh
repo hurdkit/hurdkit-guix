@@ -227,10 +227,30 @@ qemu_command() {
     # -M q35: required for the 64-bit Hurd, the default machine type has
     # problems with memory above 4 GB of address space.
     # e1000: the network card the guest has a driver for.
+    # GUIX_ROOT_DISK: how the root disk is attached.  Default "ide" (-hda).
+    # "virtio-blk" attaches it as virtio-blk-pci at slot 0x5, whose q35
+    # INTx line (PIRQ A, IRQ 10 per Hurdkit's hurd_vm.sh) no other device
+    # shares; the e1000 is then pinned to 0x6 (a different PIRQ) so the
+    # lines stay unshared.
+    local -a rootdisk net
+    case "${GUIX_ROOT_DISK:-ide}" in
+        ide)
+            rootdisk=(-hda "$disk")
+            net=(-device "e1000,netdev=net0")
+            ;;
+        virtio-blk)
+            rootdisk=(-drive "if=none,id=root,file=$disk,format=qcow2,cache=writeback"
+                      -device "virtio-blk-pci,drive=root,disable-legacy=off,addr=0x5")
+            net=(-device "e1000,netdev=net0,addr=0x6")
+            ;;
+        *)
+            die "GUIX_ROOT_DISK must be 'ide' or 'virtio-blk', not '${GUIX_ROOT_DISK}'"
+            ;;
+    esac
     "$QEMU_SYSTEM" -M q35 "${accel[@]}" -m "$GUIX_MEMORY" "${cpus[@]}" \
-        -device e1000,netdev=net0 \
+        "${net[@]}" \
         -netdev "user,id=net0,hostfwd=tcp:${SSH_HOST}:${GUIX_SSH_PORT}-:${GUEST_SSH_PORT}" \
-        -hda "$disk" "${GUIX_QEMU_OPTIONS[@]}" "${extra[@]}" "${caller_args[@]}"
+        "${rootdisk[@]}" "${GUIX_QEMU_OPTIONS[@]}" "${extra[@]}" "${caller_args[@]}"
 }
 
 new_overlay() {
