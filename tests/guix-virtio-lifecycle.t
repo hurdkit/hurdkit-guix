@@ -2,6 +2,11 @@
 # TAP: scripts/guix_virtio_test.sh with fake guix, QEMU, guix_vm.sh and
 # matrices. No image is built, nothing is downloaded and no guest is booted.
 set -uo pipefail
+# The variables the script takes from its caller: each run below sets the
+# ones it is about, and none may come from whoever runs this test.
+unset GUIX QEMU_SYSTEM REUSE MODE GDB VIRTIO_SRC VIRTIO_MATRICES \
+    GUIX_OS GUIX_SSH_PORT GUIX_MEMORY GUIX_CPUS SSH_KEY_DIR SSH_HOST \
+    MOUNT_TAG DISK_MB
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_DIR="$(mktemp -d)"
 trap 'rm -rf "$TEST_DIR"' EXIT
