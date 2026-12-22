@@ -541,16 +541,41 @@
          input))
     (_ input)))
 
-(define (build-system-with-hurdkit-toolchain system)
+;; Upstream fixes for sources that do not build against Hurdkit's glibc:
+;; since 2.43, 'strchr' and the other search functions keep the const of
+;; their argument, and these packages make discarding it an error.  Each
+;; entry is for one version.
+(define %hurdkit-source-patches
+  '((("libxcrypt" "4.4.38") "libxcrypt-const-qualifiers.patch")))
+
+(define (hurdkit-source-patches p)
+  (or (assoc-ref %hurdkit-source-patches
+                 (list (package-name p) (package-version p)))
+      '()))
+
+(define (with-patches source patches)
+  (origin
+    (inherit source)
+    (patches (append (origin-patches source)
+                     (map hurdkit-patch patches)))))
+
+(define (build-system-with-hurdkit-toolchain system patches)
   "Return SYSTEM, a build system, with Hurdkit's cross toolchain in place of
-the implicit one, and with variants of the inputs it adds for the target by
-itself.  This is what 'build-system-with-c-toolchain' does for a native
-build."
+the implicit one, with variants of the inputs it adds for the target by
+itself, and with PATCHES, files of guix/patches, applied to the source of a
+cross build.  Native builds stay as they are."
   (build-system
     (inherit system)
     (lower
-     (lambda args
-       (let ((lowered (apply (build-system-lower system) args)))
+     (lambda (name . arguments)
+       (let ((lowered
+              (apply (build-system-lower system) name
+                     (if (and (pair? patches)
+                              (and=> (memq #:target arguments) cadr))
+                         (substitute-keyword-arguments arguments
+                           ((#:source source)
+                            (with-patches source patches)))
+                         arguments))))
          (if (and lowered (bag-target lowered))
              (bag
                (inherit lowered)
@@ -627,7 +652,8 @@ toolchain, together with its target inputs."
                (package
                  (inherit p)
                  (build-system (build-system-with-hurdkit-toolchain
-                                (package-build-system p)))
+                                (package-build-system p)
+                                (hurdkit-source-patches p)))
                  (inputs (map hurdkit-target-input (package-inputs p)))
                  (propagated-inputs
                   (map hurdkit-target-input (package-propagated-inputs p)))
