@@ -1,0 +1,18 @@
+The posix_opt.h part of Debian's local-clock_gettime_MONOTONIC patch, which
+goonix's glibc carries: the Hurd does not claim the clock selection
+interfaces.  The rest of that patch is not carried: which clocks there are is
+up to Hurdkit's glibc.
+
+--- a/sysdeps/mach/hurd/bits/posix_opt.h
++++ b/sysdeps/mach/hurd/bits/posix_opt.h
+@@ -165,8 +165,8 @@
+ /* The monotonic clock might be available.  */
+ #define _POSIX_MONOTONIC_CLOCK	200809L
+ 
+-/* The clock selection interfaces are available.  */
+-#define _POSIX_CLOCK_SELECTION	200809L
++/* The clock selection interfaces are not really available yet.  */
++#define _POSIX_CLOCK_SELECTION	-1
+ 
+ /* Advisory information interfaces could be available in future.  */
+ #define _POSIX_ADVISORY_INFO	0
