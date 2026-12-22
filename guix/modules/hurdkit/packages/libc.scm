@@ -546,7 +546,8 @@
 ;; their argument, and these packages make discarding it an error.  Each
 ;; entry is for one version.
 (define %hurdkit-source-patches
-  '((("libxcrypt" "4.4.38") "libxcrypt-const-qualifiers.patch")))
+  '((("libxcrypt" "4.4.38") "libxcrypt-const-qualifiers.patch")
+    (("mit-krb5" "1.21") "mit-krb5-const-qualifiers.patch")))
 
 (define (hurdkit-source-patches p)
   (or (assoc-ref %hurdkit-source-patches
