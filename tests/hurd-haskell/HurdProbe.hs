@@ -87,7 +87,7 @@ import System.Posix.Types (Fd (..))
 import System.Timeout (timeout)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C8
-import System.Process (readProcessWithExitCode)
+import System.Process (readProcessWithExitCode, system)
 
 -- | C helpers in probe.c.
 foreign import ccall unsafe "probe_socketpair" c_socketpair :: Ptr CInt -> IO CInt
@@ -230,6 +230,8 @@ checkSocket =
 checkChild :: IO Verdict
 checkChild = do
   (code, out, err) <- readProcessWithExitCode "/bin/sh" ["-c", "printf out; printf err >&2; exit 3"] ""
+  -- system uses the shell compiled into process, unlike an explicit path.
+  shellCode <- system "exit 42"
   let oneOk = code == ExitFailure 3 && out == "out" && err == "err"
   boxes <- mapM (\i -> do
                     box <- newEmptyMVar
@@ -243,9 +245,10 @@ checkChild = do
                    | (i, (c, o)) <- zip [0 ..] results ]
   pure
     (expect
-       (oneOk && manyOk)
+       (oneOk && manyOk && shellCode == ExitFailure 42)
        "exit3-and-4-children"
-       ("code=" ++ show code ++ " out=" ++ show out ++ " err=" ++ show err ++ " many=" ++ show results))
+       ("code=" ++ show code ++ " shell=" ++ show shellCode
+        ++ " out=" ++ show out ++ " err=" ++ show err ++ " many=" ++ show results))
 
 -- 6. Signal handler via installHandler/raiseSignal.
 checkSignal :: IO Verdict

@@ -168,6 +168,17 @@
        ;; ghc-toolchain searches for on PATH.
        ((#:phases phases)
         #~(modify-phases #$phases
+            ;; The inherited phase points every shell at the build
+            ;; machine's Bash.  Keep it for Hadrian and the testsuite,
+            ;; but let target libraries use the guest's /bin/sh.
+            (add-after 'fix-/bin/sh-references 'restore-target-shell
+              (lambda* (#:key inputs #:allow-other-keys)
+                (let ((build-shell
+                       ((@ (ice-9 regex) regexp-quote)
+                        (search-input-file inputs "/bin/sh"))))
+                  (substitute* '("libraries/process/System/Process/Posix.hs"
+                                 "libraries/unix/cbits/execvpe.c")
+                    ((build-shell) "/bin/sh")))))
             ;; Search-path hygiene: set-paths has
             ;; put every input's lib/include into LIBRARY_PATH and
             ;; C_INCLUDE_PATH; for this native package the cross libc
