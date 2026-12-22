@@ -43,7 +43,10 @@
         (local-file (hurdkit-patch "ghc-config-sub-hurd.patch"))
         ;; hurdkit-guix's own: no madvise on the Hurd (ENOSYS), so
         ;; the RTS must not print "unable to decommit memory".
-        (local-file (hurdkit-patch "ghc-madvise-enosys.patch"))))
+        (local-file (hurdkit-patch "ghc-madvise-enosys.patch"))
+        ;; hurdkit-guix's own: the RTS ticks with a thread, as on Linux;
+        ;; glibc's timer_create refuses CLOCK_MONOTONIC.
+        (local-file (hurdkit-patch "ghc-hurd-pthread-ticker.patch"))))
 
 ;; The cross toolchain for the target, from goonix's cross-base: programs
 ;; named x86_64-pc-gnu-gcc, -ld, -ar, -nm, ... on PATH in the build.

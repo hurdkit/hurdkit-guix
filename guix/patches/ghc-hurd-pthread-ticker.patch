@@ -1,0 +1,22 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed GPL-3.0-or-later, like GHC itself.
+# ticker: the RTS ticks with a thread on the Hurd, as on Linux, instead
+# of setitimer or timer_create (rts/posix/Ticker.c).
+--- a/rts/posix/Ticker.c
++++ b/rts/posix/Ticker.c
+@@ -87,6 +87,15 @@
+ #define USE_PTHREAD_FOR_ITIMER
+ #endif
+ 
++/*
++ * On the Hurd the timer_create() ticker asks for CLOCK_MONOTONIC (see
++ * posix/Clock.h), which glibc's timer_create() refuses; where it accepted
++ * it, its timer thread spun until each tick.  Use a thread, as on Linux.
++ */
++#if defined(gnu_HOST_OS)
++#define USE_PTHREAD_FOR_ITIMER
++#endif
++
+ #if defined(solaris2_HOST_OS)
+ /* USE_TIMER_CREATE is usually disabled for Solaris. In fact it is
+    supported well on this OS, but requires additional privilege. When
