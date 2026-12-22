@@ -391,11 +391,15 @@
             ;; the flavour string (there is no --flavour-args option)
             ;; restores quick-cross's dynamicGhcPrograms = False.
             ;; No LLVM input is added to work around this.
+            ;; +profiled_ghc adds the profiling way for the target's
+            ;; libraries and run-time systems; the profiled compiler it
+            ;; also asks for starts at stage 2, which a cross build does
+            ;; not build.
             (replace 'build
               (lambda* (#:key (parallel-build? #f) (make-flags '())
                        #:allow-other-keys)
                 (apply invoke "_build/bin/hadrian"
-                       `("--flavour=quick+no_dynamic_ghc"
+                       `("--flavour=quick+no_dynamic_ghc+profiled_ghc"
                          ,@(if parallel-build?
                              (list (string-append
                                     "-j" (number->string
@@ -738,7 +742,20 @@
                   (for-each (lambda (conf)
                               (check-libdir conf "rts"
                                             "libffi" "ffi"))
-                            (find-files out "^rts-.*\\.conf$")))))))))
+                            (find-files out "^rts-.*\\.conf$"))
+                  ;; The profiling way of the target's libraries and
+                  ;; run-time systems: without these files a program
+                  ;; cannot be linked with -prof.
+                  (for-each
+                   (lambda (pattern)
+                     (let ((found (find-files out pattern)))
+                       (format #t "PROFILING ~a: ~a file(s)~%"
+                               pattern (length found))
+                       (when (null? found)
+                         (error "no installed file matches" pattern))))
+                   '("^libHSbase-[^_]*_p\\.a$"
+                     "^libHSrts-[^_]*_p\\.a$"
+                     "^libHSrts-[^_]*_thr_p\\.a$")))))))))
 
     ;; Host libraries of the stage-1 compiler itself (native, as in
     ;; ghc-9.10): bash-minimal, gmp, ncurses, libffi.  The Hurd builds
