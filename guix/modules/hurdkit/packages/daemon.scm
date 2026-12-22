@@ -17,6 +17,7 @@
   #:use-module (guix packages)
   #:use-module (guix utils)
   #:use-module (hurdkit packages haskell)
+  #:use-module (hurdkit packages libc)
   #:use-module (hurdkit utils))
 ;;; Code:
 
@@ -39,16 +40,16 @@
 ;; the cross compiler's flags, not inputs of this native package (as
 ;; inputs they would be built for the host system, and their dirs would
 ;; land in the host compiler's search paths).
-(define %hurd-libgcrypt
-  (with-parameters ((%current-target-system %gnu-triplet)) libgcrypt))
-(define %hurd-sqlite
-  (with-parameters ((%current-target-system %gnu-triplet)) sqlite))
-(define %hurd-zlib
-  (with-parameters ((%current-target-system %gnu-triplet)) zlib))
-(define %hurd-bzip2
-  (with-parameters ((%current-target-system %gnu-triplet)) bzip2))
-(define %hurd-libarchive
-  (with-parameters ((%current-target-system %gnu-triplet)) libarchive))
+(define-syntax-rule (define-hurd-library name library)
+  ;; LIBRARY built for the Hurd on the libc of ghc-for-hurd's toolchain.
+  (define name
+    (with-parameters ((%current-target-system %gnu-triplet))
+      (hurdkit-target-variant library))))
+(define-hurd-library %hurd-libgcrypt libgcrypt)
+(define-hurd-library %hurd-sqlite sqlite)
+(define-hurd-library %hurd-zlib zlib)
+(define-hurd-library %hurd-bzip2 bzip2)
+(define-hurd-library %hurd-libarchive libarchive)
 
 (define %hurd-cross-gcc
   (@@ (hurdkit packages haskell) %hurd-cross-gcc))

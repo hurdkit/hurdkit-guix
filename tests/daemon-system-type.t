@@ -63,8 +63,11 @@ check 'the cross compiler, cross gcc and cross g++ are the x86_64-pc-gnu ones' \
     bash -c 'grep -qF "bin/x86_64-pc-gnu-ghc" "$1" &&
              grep -qF "bin/x86_64-pc-gnu-gcc" "$1" &&
              grep -qF "bin/x86_64-pc-gnu-g++" "$1"' _ "$builder"
+# The C library is Hurdkit's cross glibc.  Guix's own cross glibc named beside
+# it would mix two C libraries.
 check 'the target libraries are the Hurd cross builds' \
-    bash -c 'grep -qF "glibc-cross-x86_64-pc-gnu" "$1" &&
+    bash -c 'grep -qE -- "-glibc-hurdkit-cross-[0-9]" "$1" &&
+             ! grep -qF "glibc-cross-x86_64-pc-gnu" "$1" &&
              grep -qE "libgcrypt-[0-9][^/\"]*/lib" "$1"' _ "$builder"
 
 echo "1..$number"

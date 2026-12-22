@@ -27,6 +27,7 @@
   #:use-module (guix packages)
   #:use-module (guix utils)
   #:use-module (srfi srfi-13)
+  #:use-module (hurdkit packages libc)
   #:use-module (hurdkit utils))
 
 (define %hurd-triplet "x86_64-pc-gnu")
@@ -48,19 +49,16 @@
         ;; glibc's timer_create refuses CLOCK_MONOTONIC.
         (local-file (hurdkit-patch "ghc-hurd-pthread-ticker.patch"))))
 
-;; The cross toolchain for the target, from goonix's cross-base: programs
-;; named x86_64-pc-gnu-gcc, -ld, -ar, -nm, ... on PATH in the build.
+;; The cross toolchain for the target: programs named x86_64-pc-gnu-gcc,
+;; -ld, -ar, -nm, ... on PATH in the build.  Its libc is Hurdkit's glibc,
+;; the one the guests run.
 (define %hurd-cross-binutils (cross-binutils %hurd-triplet))
-(define %hurd-cross-gcc
-  (cross-gcc %hurd-triplet
-             #:xbinutils %hurd-cross-binutils
-             #:libc (cross-libc %hurd-triplet
-                                #:xbinutils %hurd-cross-binutils)))
-(define %hurd-cross-libc
-  (cross-libc %hurd-triplet #:xbinutils %hurd-cross-binutils))
+(define %hurd-cross-gcc gcc-hurdkit-cross)
+(define %hurd-cross-libc glibc-hurdkit-cross)
 
 ;; Target libraries (rts, ghc-bignum and base are TARGET libraries of a
-;; cross GHC): Hurd builds of gmp, libffi and ncurses, following
+;; cross GHC): Hurd builds of gmp, libffi and ncurses on the same libc,
+;; following
 ;; nixpkgs' cross GHC (common-hadrian.nix: targetLibs from
 ;; targetPackages; --with-ffi-*/--with-curses-* name the target
 ;; builds; --with-gmp-* names the Hurd gmp too, so the installed
@@ -77,11 +75,14 @@
 ;; libgmp needing libc.so.6).  Their derivations appear in
 ;; `guix gc --references' of this package's .drv.
 (define %hurd-gmp
-  (with-parameters ((%current-target-system %hurd-triplet)) gmp))
+  (with-parameters ((%current-target-system %hurd-triplet))
+    (hurdkit-target-variant gmp)))
 (define %hurd-libffi
-  (with-parameters ((%current-target-system %hurd-triplet)) libffi))
+  (with-parameters ((%current-target-system %hurd-triplet))
+    (hurdkit-target-variant libffi)))
 (define %hurd-ncurses
-  (with-parameters ((%current-target-system %hurd-triplet)) ncurses))
+  (with-parameters ((%current-target-system %hurd-triplet))
+    (hurdkit-target-variant ncurses)))
 
 (define-public ghc-for-hurd
   (package
@@ -197,10 +198,10 @@
               (lambda* (#:key #:allow-other-keys)
                 ;; Hurd-side test: an entry is
                 ;; Hurd-side when its store item name contains
-                ;; "-cross-x86_64-pc-gnu" - that covers the cross
-                ;; libc AND its propagated inputs (Hurd, Mach and
-                ;; core headers, glibc/hurd-headers, hurd-minimal),
-                ;; whose dirs set-paths also put in the host paths.
+                ;; "-cross-x86_64-pc-gnu" or "-hurdkit-cross-" - that
+                ;; covers the cross libc AND its propagated inputs (Hurd,
+                ;; Mach and core headers), whose dirs set-paths also put
+                ;; in the host paths.
                 ;; (search-input-directory is NOT an input-name
                 ;; lookup; it searches inputs for a subdirectory of
                 ;; that name and raises when absent - the spliced
@@ -225,8 +226,9 @@
                        #+(file-append %hurd-cross-binutils "")
                        dir)))
                 (define (hurd-side? dir)
-                  (and (string-contains dir (string-append "-cross-"
-                                                           #$%hurd-triplet))
+                  (and (or (string-contains dir (string-append "-cross-"
+                                                               #$%hurd-triplet))
+                           (string-contains dir "-hurdkit-cross-"))
                        (not (toolchain-dir? dir))))
                 (define (print-paths tag)
                   (for-each (lambda (var)
