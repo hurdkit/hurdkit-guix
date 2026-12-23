@@ -119,15 +119,47 @@ drv_outputs() {
 own_packages() {
     echo goonix
     sed -n -e 's/^(define-public \([a-z0-9-]*\)\( .*\)\{0,1\}$/\1/p' \
-        -e 's/^ *(name "\([a-z0-9-]*\)")$/\1/p' \
+        -e 's/^ *(name "\([a-z0-9-]*\)")*$/\1/p' \
         "$REPO_ROOT"/guix/modules/hurdkit/packages/*.scm | grep -v '^%' | sort -u
+}
+
+# built_from_own DRV: succeeds when DRV is built from a derivation of one of
+# our packages, directly or through others. The nearest inputs are looked at
+# first: a package built with our cross toolchain has it among its own.
+built_from_own() {
+    awk -v names="$(tr '\n' '|' <<<"${OWN_PACKAGES%$'\n'}")" -v top="$1" '
+        BEGIN {
+            sub(/\|$/, "", names)
+            own = "^(" names ")-"
+            queue[n = 1] = top; seen[top] = 1
+            for (i = 1; i <= n; i++) {
+                text = ""
+                while ((getline line < queue[i]) > 0) text = text line
+                close(queue[i])
+                count = split(text, part, /\("/)
+                for (j = 2; j <= count; j++) {
+                    # NAME.drv",["OUTPUT"...: an input derivation
+                    if (!match(part[j], /^\/[^"]*\.drv",\[/)) continue
+                    file = substr(part[j], 1, RLENGTH - 3)
+                    if (file in seen) continue
+                    seen[file] = 1
+                    name = file
+                    sub(/.*\//, "", name)
+                    if (substr(name, 34) ~ own) exit 0
+                    queue[++n] = file
+                }
+            }
+            exit 1
+        }'
 }
 
 # classify DRV: "cheap" for what Guix always makes here (system files,
 # grafts, profile hooks and the image itself), "source" for a download (a
 # fixed-output derivation) or a source archive that Guix unpacks, patches
-# and packs again, "own" for a package of own_packages or its source
-# checkout, "foreign" for any other package. A source compiles nothing.
+# and packs again, "own" for a package of own_packages, its source checkout
+# or a package that is built from one, such as those that our cross
+# toolchain builds for a guest on Hurdkit's glibc: no farm can have them.
+# "foreign" is any other package. A source compiles nothing.
 classify() {
     local drv="$1" name package
     name="$(basename "$drv" .drv)"
@@ -157,6 +189,10 @@ classify() {
             return
         fi
     done <<<"$OWN_PACKAGES"
+    if built_from_own "$drv"; then
+        echo own
+        return
+    fi
     echo foreign
 }
 
@@ -215,7 +251,7 @@ gate() {
         return 1
     fi
     if [[ -n "$own" ]]; then
-        say "$declaration: built here (goonix and our own packages):"
+        say "$declaration: built here (goonix, our own packages and what is built from them):"
         indent <<<"$own" >&2
     fi
     # No --fallback: a substitute that fails to download stops the build

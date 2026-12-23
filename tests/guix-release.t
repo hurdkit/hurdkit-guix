@@ -76,6 +76,14 @@ expect 'a package of ours with a dash and a digit in its name is our own' own \
     "$(release classify "$d_digit")"
 d_prefix="$(drv 24 hurd-0.9.git20251029-0.6290b4c '')"
 expect 'a package whose name is a part of ours is foreign' foreign "$(release classify "$d_prefix")"
+# A guest on Hurdkit's glibc has every package rebuilt by our cross toolchain.
+d_toolchain="$(drv 25 gcc-hurdkit-cross-14.3.0 '' "$d_foreign")"
+d_rebuilt="$(drv 26 bash-5.2.37 '' "$d_foreign" "$d_toolchain")"
+d_indirect="$(drv 27 guile-json-4.7.3 '' "$d_rebuilt")"
+d_unrelated="$(drv 28 grep-3.11 '' "$d_foreign" "$d_prefix")"
+expect 'a package built with our cross toolchain is our own' own "$(release classify "$d_rebuilt")"
+expect 'a package built from such a package is our own' own "$(release classify "$d_indirect")"
+expect 'a package built from foreign ones only is foreign' foreign "$(release classify "$d_unrelated")"
 expect 'a source archive with patches applied is a source' source "$(release classify "$d_patched")"
 expect 'a download is a source' source "$(release classify "$d_download")"
 
