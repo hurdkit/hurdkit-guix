@@ -328,26 +328,28 @@ image_system() {
 
 # The SSH key material (the base64 field) of the public keys in img/keys
 # and of the archive signing key of this machine: what must not be in an
-# image that is released.
+# image that is released. GUIX_SIGNING_KEY names another signing key, for
+# the tests.
 builder_key_material() {
-    local file
+    local file signing_key="${GUIX_SIGNING_KEY:-/etc/guix/signing-key.pub}"
     for file in "$REPO_ROOT"/img/keys/*.pub; do
         if [[ -f "$file" ]]; then
             awk '{print $2}' "$file"
         fi
     done
-    if [[ -r /etc/guix/signing-key.pub ]]; then
-        # The "q" field of the public key, as written in an ACL.
-        grep -o '#[0-9A-F]*#' /etc/guix/signing-key.pub || true
+    if [[ -r "$signing_key" ]]; then
+        # The "q" field of an Ed25519 key or the modulus of an RSA key, as
+        # written in an ACL. Not the public exponent of an RSA key: nearly
+        # all have the same, and so has the test key in libgcrypt.
+        grep -oE '#[0-9A-F]{64,}#' "$signing_key"
     fi
-    return 0
 }
 
 # check_no_builder_keys SYSTEM PARTITION: the released system authorizes no
 # SSH key and trusts only the archive keys that goonix ships, and the root
 # partition of the image contains no key of the building machine.
 check_no_builder_keys() {
-    local system="$1" partition="$2" closure item acl q goonix_keys material
+    local system="$1" partition="$2" closure item acl q goonix_keys material keys
     # The first column of guix size's table: the items, by absolute name.
     closure="$("$GUIX" size "$system" | awk '$1 ~ /^\// {print $1}')"
     [[ -n "$closure" ]] || die "could not list the closure of $system"
@@ -367,7 +369,9 @@ check_no_builder_keys() {
         grep -qF -- "$q" "$goonix_keys"/*.pub ||
             die "the guest's Guix trusts a key that goonix does not ship ($acl)"
     done < <(while read -r item; do grep -o '#[0-9A-F]*#' "$item"; done <<<"$acl" | sort -u)
-    for material in $(builder_key_material); do
+    keys="$(builder_key_material)" ||
+        die "no key material in the archive signing key of this machine"
+    for material in $keys; do
         if grep -qaF -- "$material" "$partition"; then
             die "the image's root partition contains a key of this machine"
         fi

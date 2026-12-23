@@ -213,6 +213,17 @@ if no_keys; then not_ok 'a trusted key that goonix does not ship is found'; else
 printf '(acl (entry (public-key (ecc (curve Ed25519) (q #AAAA#)))))\n' > "$items/bbb-acl"
 printf 'ext2 data with #CCCC# inside\n' > "$partition"
 if KEY_MATERIAL='#CCCC#' no_keys; then not_ok 'key material in the partition is found'; else ok 'key material of this machine in the root partition is found'; fi
+# An RSA signing key is known by its modulus: its exponent is in every image.
+modulus="#00$(printf 'AB%.0s' {1..128})#"
+printf '(public-key (rsa (n %s) (e #010001#)))\n' "$modulus" > "$TEST_DIR/rsa.pub"
+printf '(public-key (rsa (e #010001#)))\n' > "$TEST_DIR/no-modulus.pub"
+material() {
+    GUIX_REPO_ROOT="$items/no-repo" GUIX_SIGNING_KEY="$1" bash -c '
+        source <(sed "/^command=/,\$d" "$1/scripts/guix_release.sh")
+        builder_key_material' _ "$REPO_ROOT"
+}
+expect 'the material of an RSA signing key is its modulus alone' "$modulus" "$(material "$TEST_DIR/rsa.pub")"
+if material "$TEST_DIR/no-modulus.pub" >/dev/null; then not_ok 'a signing key without key material is an error'; else ok 'a signing key without key material is an error'; fi
 
 # --- Release notes ---
 release_dir="$TEST_DIR/release"
