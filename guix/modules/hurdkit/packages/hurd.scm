@@ -12,7 +12,7 @@
 ;; Guix needs fixed commits and hashes: these two are pins of this module
 ;; alone, moved forward by hand (commit and base32 hash together).
 (define %gnumach-hurdkit-commit "a9439ee0015af5cbc3fc390160eb6066208ff967")
-(define %hurd-hurdkit-commit "8c97f6435dbf2b60c103bed02a89b0903e086a6e")
+(define %hurd-hurdkit-commit "cd48233f13a1499e0771c666cf7db4d70f041569")
 
 (define-public gnumach-hurdkit
   (package
@@ -59,9 +59,10 @@
 
 ;; The Hurd servers and libraries.  The local patches adapt this newer
 ;; source to the older rumpkernel and GNU Mach headers that goonix builds
-;; it against, and give proc a MIG client stub for the task_max_priority
-;; RPC that the pinned gnumach-headers mach_host.defs does not declare;
-;; goonix's own libports patch still applies.
+;; it against, and give proc and ext2fs MIG client stubs for the RPCs
+;; task_max_priority and vm_page_read_if_present, which goonix's
+;; gnumach-headers do not declare; goonix's own libports patch still
+;; applies.
 (define-public hurd-hurdkit
   (package
     (inherit hurd)
@@ -75,13 +76,14 @@
              (commit %hurd-hurdkit-commit)))
        (file-name (git-file-name "hurd-hurdkit" version))
        (sha256
-        (base32 "1jd3gri7ssav5a88ib6sjawl8b9b73ibpxb206rccww3nw4xpzwl"))
+        (base32 "147zqgik9kcmsv858icjwp4m7p4rg6y67rlc7i7d0pqyspanhx9j"))
        (patches
         (append (search-patches "hurd-refcounts-assert.patch")
                 (map hurdkit-patch
                      '("hurd-rumpdisk-compat.patch"
                        "hurd-bpf-opcodes.patch"
-                       "hurd-task-max-priority.patch"))))))
+                       "hurd-task-max-priority.patch"
+                       "hurd-vm-page-read-if-present.patch"))))))
     (arguments
      (substitute-keyword-arguments (package-arguments hurd)
        ;; With make -j, utils/ of this source intermittently fails: "No

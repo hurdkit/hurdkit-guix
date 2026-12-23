@@ -1,0 +1,65 @@
+Give ext2fs a client stub for the vm_page_read_if_present RPC, which the
+gnumach.defs and mach_types.h of older GNU Mach headers do not have.
+diff --git a/ext2fs/Makefile b/ext2fs/Makefile
+--- a/ext2fs/Makefile
++++ b/ext2fs/Makefile
+@@ -23,7 +23,8 @@ target = ext2fs
+ SRCS = balloc.c dir.c ext2fs.c getblk.c hyper.c ialloc.c \
+        inode.c pager.c pokel.c truncate.c storeinfo.c msg.c xinl.c \
+        xattr.c journal.c orphan.c
+-OBJS = $(SRCS:.c=.o)
++MIGSTUBS = vm_page_readUser.o
++OBJS = $(SRCS:.c=.o) $(MIGSTUBS)
+ HURDLIBS = diskfs pager iohelp fshelp store ports ihash shouldbeinlibc
+ LDLIBS = -lpthread -lmachuser $(and $(HAVE_LIBBZ2),-lbz2) $(and $(HAVE_LIBZ),-lz)
+ 
+diff --git a/ext2fs/pager.c b/ext2fs/pager.c
+--- a/ext2fs/pager.c
++++ b/ext2fs/pager.c
+@@ -27,6 +27,7 @@
+ #include <mach.h>
+ #include <mach/gnumach.h>
+ #include "ext2fs.h"
++#include "vm_page_read_U.h"
+ #include "journal.h"
+ 
+ /* XXX */
+diff --git a/ext2fs/vm_page_data.h b/ext2fs/vm_page_data.h
+new file mode 100644
+--- /dev/null
++++ b/ext2fs/vm_page_data.h
+@@ -0,0 +1,10 @@
++/* The page buffer of vm_page_read_if_present, which the <mach/mach_types.h>
++   of older GNU Mach headers lacks.  */
++#ifndef _VM_PAGE_DATA_H
++#define _VM_PAGE_DATA_H
++
++#include <mach/mach_types.h>
++
++typedef integer_t vm_page_data_t[4096 / sizeof (integer_t)];
++
++#endif
+diff --git a/ext2fs/vm_page_read.defs b/ext2fs/vm_page_read.defs
+new file mode 100644
+--- /dev/null
++++ b/ext2fs/vm_page_read.defs
+@@ -0,0 +1,19 @@
++/* Client stub for the vm_page_read_if_present RPC of newer GNU Mach.
++   The gnumach.defs of the headers this Hurd is built with predates the
++   RPC; the kernel assigns it the gnumach request ID 4217 (reply 4317).
++   A separate subsystem name avoids clashing with the installed
++   gnumach.h include guard.  */
++
++subsystem hurdkit_vm_page 4217;
++
++#include <mach/std_types.defs>
++#include <mach/mach_types.defs>
++
++import "vm_page_data.h";
++
++type vm_page_data_t = array[1024] of integer_t;
++
++routine vm_page_read_if_present(
++		target_task	: vm_task_t;
++		vaddr		: vm_address_t;
++		out	page	: vm_page_data_t);
