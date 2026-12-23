@@ -502,8 +502,8 @@ cmd_stop() {
         fi
     fi
     # A clean shutdown matters for a kept state: the root filesystem is
-    # ext2 without a journal. "halt" shuts the Hurd down but does not power
-    # the virtual machine off; GNU Mach ends in a loop after printing this
+    # ext2 without a journal. "halt" shuts the Hurd down. Then GNU Mach
+    # powers the virtual machine off, or ends in a loop after printing this
     # line on its console (the serial line, see console=com0 in
     # guix/hurd64.scm). From then on QEMU can be stopped safely.
     local done_line="Shutdown completed successfully" halt_pid

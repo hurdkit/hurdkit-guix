@@ -681,8 +681,8 @@ ssh -p 2223 root@127.0.0.1
   copy the image first (\`qemu-img convert -O qcow2 FILE disk.qcow2\`) and
   boot the copy without \`-snapshot\`.
 - The guest sometimes hangs at boot, before sshd starts; boot it again.
-- \`halt\` in the guest stops the Hurd but does not power the machine off;
-  quit QEMU after "Shutdown completed successfully" (Ctrl-A X).
+- \`halt\` in the guest stops the Hurd and switches the machine off, which
+  ends QEMU.
 
 Source: https://github.com/$GITHUB_REPOSITORY/tree/$RELEASE_TAG
 EOF

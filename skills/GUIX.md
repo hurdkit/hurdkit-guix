@@ -184,10 +184,10 @@ date. It refuses a `guix` whose first `--version` line lacks `goonix`
 `make guix-start` boots a disposable overlay of the base image, waits for a
 successful SSH login on the host port `GUIX_SSH_PORT`, and boots again when
 a boot does not answer in time (G15). `make guix-status` says whether the
-guest runs and answers. `make guix-stop` sends `halt` over SSH, waits for
-GNU Mach's shutdown marker in the serial log, then stops QEMU, because a
-Hurd halt does not power the machine off (G16). A forced stop without that
-marker returns failure. The variables at the top of `Makefile` and of
+guest runs and answers. `make guix-stop` sends `halt` over SSH and waits
+until QEMU has ended or GNU Mach's shutdown marker is in the serial log
+(G16); then it stops a QEMU that still runs. A forced stop without either
+returns failure. The variables at the top of `Makefile` and of
 `scripts/guix_vm.sh` say what can be set, with their defaults.
 
 ### Rebuild and persistent state
@@ -634,10 +634,12 @@ not known. `guix_vm.sh start` stops a boot without SSH after
 `GUIX_BOOT_TIMEOUT` seconds and tries again, `GUIX_BOOT_ATTEMPTS` times in
 all.
 
-**G16. `halt` does not power the virtual machine off.** GNU Mach prints
+**G16. Whether `halt` powers the virtual machine off depends on the kernel.**
+Hurdkit's GNU Mach does it through ACPI, and QEMU ends, often before the last
+line has reached the serial log. Another GNU Mach prints
 `Shutdown completed successfully, now in tight loop.` on its console, which
 the declaration puts on the serial line (`console=com0`), and QEMU keeps
-running. `guix_vm.sh stop` waits for that line, then stops QEMU.
+running. `guix_vm.sh stop` waits for either, then stops a QEMU that still runs.
 
 **G17. Ignore "Consider running 'guix pull'".** goonix has no channel
 information, so `guix` prints it every time. See G1.
