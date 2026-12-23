@@ -94,7 +94,8 @@ on one CPU); safe foreign calls, and signal handlers, while every capability
 is busy; thousands of `threadDelay` and `registerDelay` timers, none early;
 descriptor waits on 400 pipes, which needs descriptors above 256; an idle
 program collects and runs finalizers (`-I0.3`), and does not with `-I0`; a
-program that only waits takes little processor time.
+program that only waits takes little processor time; the thread number the
+eventlog records is each OS thread's own and never 0.
 
 `WaitChurn.hs`, for as long as asked: bound and unbound threads that block on
 each other through MVars, STM and safe foreign calls, while large objects

@@ -1,0 +1,34 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed GPL-3.0-or-later, like GHC itself.
+# thread id: kernelThreadId (rts/posix/OSThreads.c) answered 0 on the Hurd,
+# so every task in an eventlog had the same kernel thread.  The Hurd has no
+# system-wide thread number; use the name of the thread's port in its task.
+--- a/rts/posix/OSThreads.c
++++ b/rts/posix/OSThreads.c
+@@ -83,6 +83,10 @@
+ #include <mach/mach.h>
+ #endif
+ 
++#if defined(gnu_HOST_OS)
++#include <mach.h>
++#endif
++
+ #if defined(HAVE_SIGNAL_H)
+ # include <signal.h>
+ #endif
+@@ -543,6 +547,15 @@
+     pthread_threadid_np(NULL, &ktid);
+     return ktid;
+ 
++#elif defined(gnu_HOST_OS)
++    // The Hurd numbers no threads across the system: ps and gdb count them
++    // anew for each listing.  The name of the thread's port in its task is
++    // unique among the task's threads and lasts as long as the thread, and
++    // portinfo(1) shows what it names.
++    mach_port_t self = mach_thread_self();
++    mach_port_deallocate(mach_task_self(), self);
++    return (KernelThreadId) self;
++
+ #else
+     // unsupported
+     return 0;

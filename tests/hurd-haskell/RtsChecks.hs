@@ -17,6 +17,8 @@
 --   no-idle-gc      it does not with +RTS -I0, so idle-gc measures the
 --                   idle collection
 --   idle-cpu        a program that only waits takes little processor time
+--   thread-ids      the number the runtime has for an OS thread is its own,
+--                   stays the same and is never 0
 --
 -- It prints "RTS <runtime> <check> PASS|FAIL <detail>" and exits non-zero
 -- on FAIL.  Build with rts_checks.c and -fno-omit-yields, once with
@@ -28,7 +30,8 @@ import Control.Concurrent.STM
 import Control.Exception
 import Control.Monad
 import Data.IORef
-import Data.Word (Word8)
+import Data.List (nub)
+import Data.Word (Word64, Word8)
 import Foreign hiding (void)
 import Foreign.C
 import GHC.Clock (getMonotonicTimeNSec)
@@ -46,6 +49,9 @@ foreign import ccall safe "rc_spin_barrier"
 
 foreign import ccall safe "rc_sleep_once"
   sleepSafe :: CInt -> CInt -> Ptr CLong -> IO CInt
+
+-- the runtime's own, which the eventlog records for each task
+foreign import ccall unsafe "kernelThreadId" kernelThreadId :: IO Word64
 
 foreign import ccall unsafe "rc_cpu_us" cpuMicros :: IO CLong
 foreign import ccall unsafe "rc_set_flag" setFlag :: IO ()
@@ -249,6 +255,39 @@ idleCPU = do
                  , "waiting-s=" ++ show seconds
                  , "cpu-ms-of-500ms-busy=" ++ show (busy `div` 1000) ] )
 
+-- | Ask on eight bound threads that are all alive, twice on each, and on
+-- the main thread, which is bound too.  Without -threaded there is one OS
+-- thread.
+threadIds :: IO Verdict
+threadIds = do
+  mine <- kernelThreadId
+  let others = if rtsSupportsBoundThreads then 8 else 0
+  arrived <- newEmptyMVar
+  go <- newEmptyMVar
+  boxes <- forM [1 .. others :: Int] $ \_ -> do
+    box <- newEmptyMVar
+    _ <- forkOS $ do
+      first <- kernelThreadId
+      putMVar arrived ()
+      readMVar go
+      second <- kernelThreadId
+      putMVar box (first, second)
+    pure box
+  replicateM_ others (takeMVar arrived)
+  putMVar go ()
+  theirs <- mapM takeMVar boxes
+  threadDelay 10000
+  again <- kernelThreadId
+  let pairs = (mine, again) : theirs
+      ids = map fst pairs
+      zeros = length (filter (== 0) ids)
+      changed = length (filter (uncurry (/=)) pairs)
+      distinct = length (nub ids)
+  pure ( zeros == 0 && changed == 0 && distinct == length ids
+       , unwords [ "threads=" ++ show (length ids), "zero=" ++ show zeros
+                 , "changed=" ++ show changed
+                 , "distinct=" ++ show distinct ] )
+
 checks :: [(String, IO Verdict)]
 checks =
   [ ("spread", spread)
@@ -261,6 +300,7 @@ checks =
   , ("idle-gc", idleGC True)
   , ("no-idle-gc", idleGC False)
   , ("idle-cpu", idleCPU)
+  , ("thread-ids", threadIds)
   ]
 
 main :: IO ()

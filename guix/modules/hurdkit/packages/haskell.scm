@@ -50,7 +50,9 @@
         (local-file (hurdkit-patch "ghc-hurd-pthread-ticker.patch"))
         ;; hurdkit-guix's own: Cabal builds foreign libraries on the
         ;; Hurd as on Linux.
-        (local-file (hurdkit-patch "ghc-cabal-hurd-foreign-libraries.patch"))))
+        (local-file (hurdkit-patch "ghc-cabal-hurd-foreign-libraries.patch"))
+        ;; hurdkit-guix's own: the thread id in the eventlog was 0.
+        (local-file (hurdkit-patch "ghc-hurd-thread-id.patch"))))
 
 ;; The cross toolchain for the target: programs named x86_64-pc-gnu-gcc,
 ;; -ld, -ar, -nm, ... on PATH in the build.  Its libc is Hurdkit's glibc,
