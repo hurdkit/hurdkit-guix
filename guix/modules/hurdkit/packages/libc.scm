@@ -28,7 +28,10 @@
             gcc-hurdkit-cross
             mig-hurdkit-cross
             hurdkit-target-variant
-            hurd-hurdkit/hk-libc))
+            hurd-hurdkit/hk-libc
+            gnumach-hurdkit-headers
+            hurdkit-cross-kernel-headers
+            libirqhelp-hurdkit))
 
 (define %hurd-triplet "x86_64-pc-gnu")
 
@@ -481,6 +484,9 @@
                             #:xhurd-headers %xhurd-headers
                             #:xhurd-minimal %xhurd-minimal))
 
+;; For what compiles against the kernel's headers itself.
+(define hurdkit-cross-kernel-headers %xhurd-core-headers)
+
 ;; The intermediate cross libc (for the first cross gcc with a libc), the
 ;; static bash the final cross libc runs system(3) with, and the final one.
 (define glibc-hurdkit-cross-intermediate
@@ -595,11 +601,13 @@ cross build.  Native builds stay as they are."
 ;; the guest.
 (define (hurdkit-target-package p)
   (match (package-name p)
-    ;; The header packages of the pinned GNU Mach and Hurd.
+    ;; The Hurd and the header packages of the pinned GNU Mach and Hurd.
     ("gnumach-headers" (hurdkit-target-variant gnumach-hurdkit-headers))
     ("hurd-headers" (hurdkit-target-variant hurd-hurdkit-headers))
     ("hurd-minimal" (hurdkit-target-variant hurd-hurdkit-minimal))
     ("libirqhelp" (hurdkit-target-variant libirqhelp-hurdkit))
+    ;; goonix's Hurd and Hurdkit's are one package in the guest.
+    ((or "hurd" "hurd-hurdkit") hurd-hurdkit/hk-libc)
     (_ (hurdkit-target-variant p))))
 
 (define (hurdkit-target-input input)

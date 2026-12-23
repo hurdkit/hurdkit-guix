@@ -14,6 +14,7 @@
   #:use-module (gnu packages hurd)
   #:use-module (gnu packages xorg)
   #:use-module (hurdkit packages hurd)
+  #:use-module (hurdkit packages libc)
   #:use-module (hurdkit utils))
 
 (define %virtio-commit "05c0a6c195db7e571995ac57200d4073ea3882a3")
@@ -28,7 +29,7 @@
 (define-public hurd-virtio-headers
   (package
     (name "hurd-virtio-headers")
-    (version (package-version hurd-headers))
+    (version (package-version hurd-hurdkit))
     (source #f)
     (build-system trivial-build-system)
     (arguments
@@ -37,25 +38,20 @@
       #:builder
       #~(begin
           (use-modules (guix build union))
+          ;; The trees of the Hurd whose libraries the drivers link against,
+          ;; and of its GNU Mach.  The Hurd's holds the libbpf that the
+          ;; network driver compiles in.
           (union-build #$output
                        (list #+(with-parameters ((%current-target-system #f))
-                                 (cross-kernel-headers "x86_64-pc-gnu"))
-                             #+(package-source hurd-headers)
-                             #+(package-source gnumach-headers)))
-          ;; The network driver compiles libbpf in, and Hurdkit's own build
-          ;; takes it from Hurdkit's Hurd, so the directory comes from
-          ;; there.  The rest stays the tree of the Hurd whose libraries the
-          ;; drivers link against.
-          (let ((libbpf (string-append #$output "/libbpf")))
-            (delete-file libbpf)
-            (symlink (string-append #+(package-source hurd-hurdkit) "/libbpf")
-                     libbpf)))))
+                                 hurdkit-cross-kernel-headers)
+                             #+(package-source hurd-hurdkit)
+                             #+(package-source gnumach-hurdkit-headers))))))
     (supported-systems '("x86_64-linux" "x86_64-gnu"))
-    (home-page "https://www.gnu.org/software/hurd/")
+    (home-page "https://github.com/hurdkit/hurd")
     (synopsis "Cross Hurd headers and MIG definitions for virtio")
-    (description "The guest's Hurd headers, Mach headers, and source definitions
-needed to generate and compile the virtio Mach-device server.  The libbpf
-directory is the one of Hurdkit's Hurd.")
+    (description "The headers, MIG definitions and sources of Hurdkit's Hurd
+and GNU Mach that are needed to generate and compile the virtio Mach-device
+server.")
     (license (package-license hurd-headers))))
 
 (define-public hurdkit-virtio
@@ -157,7 +153,11 @@ directory is the one of Hurdkit's Hurd.")
     (native-inputs
      (list (list "cross-mig" (cross-mig (%current-target-system)))
            (native-cross-input "hurd-virtio-headers" hurd-virtio-headers)))
-    (inputs (list hurd libirqhelp libpciaccess-static))
+    ;; Hurdkit's Hurd in every guest: virtio-blk.static keeps what it is
+    ;; linked with, whatever Hurd the guest runs.
+    (inputs (list (list "hurd" hurd-hurdkit)
+                  (list "libirqhelp" libirqhelp-hurdkit)
+                  (list "libpciaccess-static" libpciaccess-static)))
     (supported-systems '("x86_64-gnu"))
     (home-page "https://github.com/hurdkit/virtio")
     (synopsis "Hurdkit virtio-9p, balloon, block and network drivers")
