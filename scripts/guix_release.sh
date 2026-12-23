@@ -680,6 +680,9 @@ ssh -p 2223 root@127.0.0.1
 - \`-snapshot\` discards what the guest writes. For a disk that keeps it,
   copy the image first (\`qemu-img convert -O qcow2 FILE disk.qcow2\`) and
   boot the copy without \`-snapshot\`.
+- Writing many small files, as installing packages does, can damage
+  directories, even when the guest is shut down cleanly.  Keep nothing in
+  the guest that you cannot lose.
 - The guest sometimes hangs at boot, before sshd starts; boot it again.
 - \`halt\` in the guest stops the Hurd and switches the machine off, which
   ends QEMU.
