@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# Build and run the checks of single features of the threaded runtime.
+#
+#   features.sh [GHC]             build here, run, and run the broken variants
+#   features.sh build GHC OUTDIR  GHC may be a cross compiler
+#   features.sh run OUTDIR        on the system the programs are for
+#   features.sh mutants OUTDIR    every check with its property broken, in the
+#                                 program or by a runtime option, must say FAIL
+#   features.sh list              the names of the checks
+#
+# run prints one verdict line per check and run, then one line per check with
+# the count, and exits non-zero if any run failed, timed out or gave no
+# verdict.  RC_CAPS is the number of capabilities (default 4), RC_REPEAT the
+# number of runs of each check (default 1), RC_ONLY a list of checks,
+# RC_GUARD_SCALE a factor for the time limits (default 1).
+set -uo pipefail
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+die() { echo "features: $*" >&2; exit 2; }
+
+programs='Resize Sparks Gc Async Stm Deadlock Fork Eventlog Reports Affinity'
+
+# PROGRAM|CHECK|runtime options|broken: argument|broken: runtime options
+# @ stands for the number of capabilities.
+table() {
+    cat <<'TABLE'
+Resize|resize|-N@|mutant|-N@
+Sparks|sparks||mutant|
+Gc|gc-parallel|-N@ -T||-N@ -qg -T
+Gc|gc-threads|-N@ -qn2 -T||-N@ -qg -T
+Gc|gc-serial|-N@ -qg -T||-N@ -T
+Gc|gc-nursery|-N@ -A64k -T||-N@ -A64m -T
+Gc|gc-idle|-N@ -I0.01 -A64m -T||-N@ -I0 -A64m -T
+Gc|nonmoving||mutant|
+Async|throwto-caps|-N@|mutant|-N@
+Async|throwto-rounds|-N@|mutant|-N@
+Async|throwto-mvar|-N@|mutant|-N@
+Async|throwto-stm|-N@|mutant|-N@
+Async|throwto-safe|-N@|mutant|-N@
+Async|throwto-interruptible|-N@|mutant|-N@
+Async|mask|-N@|mutant|-N@
+Async|uninterruptible-mask|-N@|mutant|-N@
+Async|timeout-load|-N@|mutant|-N@
+Stm|stm-accounts|-N@|mutant|-N@
+Stm|stm-retry|-N@|mutant|-N@
+Deadlock|blocked-mvar|-N@|mutant|-N@
+Deadlock|blocked-stm|-N@|mutant|-N@
+Deadlock|blocked-bound|-N@|mutant|-N@
+Deadlock|blocked-finalizer|-N@|mutant|-N@
+Fork|fork-process|-N@|mutant|-N@
+init-check|c-callers||mutant|
+init-check|init-twice||mutant|
+init-check|reinit||mutant|
+Eventlog|eventlog-form||mutant|
+Eventlog|eventlog||mutant|
+Reports|heap-profile||mutant|
+Reports|stats||mutant|
+Affinity|affinity|-N@ -qa||-N@
+TABLE
+}
+
+build() {
+    local ghc=$1 out=$2 p extra
+    mkdir -p "$out" || die "cannot create $out"
+    out=$(CDPATH= cd -- "$out" && pwd)
+    cp "$here"/*.hs "$here"/*.c "$here/features.sh" "$out/" || die 'cannot copy sources'
+    cd "$out" || die "cannot enter $out"
+    local flags=(-threaded -O2 -fno-omit-yields -rtsopts)
+    for p in $programs; do
+        extra=()
+        case $p in Async|Affinity) extra=(features.c) ;; esac
+        "$ghc" "${flags[@]}" -outputdir "o-$p" -o "$p" "$p.hs" \
+            ${extra[@]+"${extra[@]}"} -optl-pthread > "build-$p.log" 2>&1 \
+            || { cat "build-$p.log" >&2; die "$p does not build"; }
+    done
+    # the Haskell half first: the C half includes its stub header
+    { "$ghc" -threaded -O2 -outputdir o-init -stubdir stubs -c InitLib.hs \
+      && "$ghc" -threaded -O2 -no-hs-main -outputdir o-init -stubdir stubs -optc-Istubs -Istubs \
+          -o init-check InitLib.hs init_main.c -optl-pthread
+    } > build-init.log 2>&1 || { cat build-init.log >&2; die 'init-check does not build'; }
+}
+
+# run_one LIMIT PROGRAM CHECK ARGUMENT OPTIONS: the output of one run; a run
+# without a verdict line gets a FAIL one.
+run_one() {
+    local limit=$1 program=$2 check=$3 argument=$4 options=$5 out rc=0
+    local -a command=("./$program" "$check")
+    [ -z "$argument" ] || command+=("$argument")
+    # shellcheck disable=SC2206
+    [ -z "$options" ] || command+=(+RTS $options -RTS)
+    out=$(timeout --kill-after=5 "$limit" "${command[@]}" 2>&1) || rc=$?
+    printf '%s\n' "$out"
+    if ! printf '%s\n' "$out" | grep -qE "^RTS threaded $check (PASS|FAIL|SKIP) " ; then
+        echo "RTS threaded $check FAIL no verdict, exit=$rc: ${command[*]}"
+    elif [ "$rc" != 0 ] && ! printf '%s\n' "$out" | grep -q "^RTS threaded $check FAIL "; then
+        echo "RTS threaded $check FAIL exit=$rc after its verdict: ${command[*]}"
+    fi
+}
+
+selected() {
+    [ -z "${RC_ONLY:-}" ] && return 0
+    case " $RC_ONLY " in *" $1 "*) return 0 ;; esac
+    return 1
+}
+
+run() {
+    local out=$1 caps=${RC_CAPS:-4} repeat=${RC_REPEAT:-1} status=0
+    local program check options broken_arg broken_options i said pass fail skip start limit
+    local scale=${RC_GUARD_SCALE:-1}
+    local -a summary=()
+    cd "$out" || die "cannot enter $out"
+    while IFS='|' read -r program check options broken_arg broken_options <&3; do
+        selected "$check" || continue
+        pass=0 fail=0 skip=0 start=$SECONDS
+        limit=$((240 * scale))
+        for ((i = 0; i < repeat; i++)); do
+            said=$(run_one "$limit" "$program" "$check" '' "${options//@/$caps}")
+            printf '%s\n' "$said"
+            if printf '%s\n' "$said" | grep -q "^RTS threaded $check FAIL "; then
+                fail=$((fail + 1))
+            elif printf '%s\n' "$said" | grep -q "^RTS threaded $check SKIP "; then
+                skip=$((skip + 1))
+            else
+                pass=$((pass + 1))
+            fi
+        done
+        [ "$fail" = 0 ] || status=1
+        summary+=("COUNT $check passed=$pass failed=$fail skipped=$skip of $repeat seconds=$((SECONDS - start))")
+    done 3< <(table)
+    printf '%s\n' "${summary[@]}"
+    local verdict=PASS
+    [ "$status" = 0 ] || verdict=FAIL
+    echo "FEATURES $verdict capabilities=$caps"
+    return "$status"
+}
+
+mutants() {
+    local out=$1 caps=${RC_CAPS:-4} status=0
+    local program check options broken_arg broken_options said
+    cd "$out" || die "cannot enter $out"
+    while IFS='|' read -r program check options broken_arg broken_options <&3; do
+        selected "$check" || continue
+        said=$(run_one $((240 * ${RC_GUARD_SCALE:-1})) "$program" "$check" "$broken_arg" "${broken_options//@/$caps}")
+        if printf '%s\n' "$said" | grep -q "^RTS threaded $check FAIL "; then
+            echo "MUTANT $check noticed: $(printf '%s\n' "$said" | grep -m1 "^RTS threaded $check FAIL " | cut -c1-220)"
+        elif printf '%s\n' "$said" | grep -q "^RTS threaded $check SKIP "; then
+            echo "MUTANT $check not applicable here"
+        else
+            status=1
+            echo "MUTANT $check NOT NOTICED: $(printf '%s\n' "$said" | tail -n 3 | tr '\n' ' ')"
+        fi
+    done 3< <(table)
+    local verdict=PASS
+    [ "$status" = 0 ] || verdict=FAIL
+    echo "MUTANTS $verdict capabilities=$caps"
+    return "$status"
+}
+
+case ${1:-} in
+    build) [ $# = 3 ] || die 'usage: features.sh build GHC OUTDIR'; build "$2" "$3" ;;
+    run) [ $# = 2 ] || die 'usage: features.sh run OUTDIR'; run "$2" ;;
+    mutants) [ $# = 2 ] || die 'usage: features.sh mutants OUTDIR'; mutants "$2" ;;
+    list) table | cut -d'|' -f2 ;;
+    *)
+        work=$(mktemp -d "${TMPDIR:-/tmp}/features.XXXXXX") || die 'no work directory'
+        trap 'rm -rf "$work"' EXIT
+        (build "${1:-ghc}" "$work") || exit 2
+        status=0
+        (run "$work") || status=1
+        (mutants "$work") || status=1
+        exit "$status"
+        ;;
+esac

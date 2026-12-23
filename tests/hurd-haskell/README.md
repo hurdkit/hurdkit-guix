@@ -154,3 +154,28 @@ are built alone.
 ./lib-suites.sh build GHC ghc-9.10.2/libraries OUTDIR
 ./lib-suites.sh run OUTDIR          # on the system the programs are for
 ```
+
+## Checks of single features
+
+`features/` has one small program for each feature of the threaded runtime
+which GHC's testsuite and the checks above do not reach: a change of the
+number of capabilities under load, sparks, the collector's settings and the
+non-moving collector, asynchronous exceptions, STM under contention, deadlock
+detection, `forkProcess`, a C program which starts and stops the runtime,
+the eventlog, heap profiles and statistics, and `+RTS -qa`.  Every result is
+exact; time limits only guard, and a check which runs into one says
+`FAIL STUCK` and how far it got.  Every check can also be run with its
+property broken, in the program or by a runtime option, and then has to say
+`FAIL`.
+
+```sh
+./features/features.sh GHC                    # build, run, run the broken ones
+./features/features.sh build GHC OUTDIR
+RC_REPEAT=20 ./features/features.sh run OUTDIR
+./features/features.sh mutants OUTDIR
+```
+
+Where the system has no processor affinity, `affinity` says `SKIP` with the
+error `sched_getaffinity` gives: the runtime itself says nothing and `-qa`
+does nothing.  GHCi and Template Haskell need a compiler which runs on the
+target, so nothing here covers them.
