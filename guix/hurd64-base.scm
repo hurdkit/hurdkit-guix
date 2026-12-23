@@ -4,8 +4,8 @@
 ;; - guix/hurd64.scm, the guest of this repository's targets: key-based SSH
 ;;   with the keys of img/keys/, and the building machine's archive signing
 ;;   key;
-;; - guix/hurd64-release.scm, the released image: the login of upstream
-;;   Guix's bare-hurd64 template.
+;; - guix/hurd64-release.scm, the guest without anything of the building
+;;   machine: the login of upstream Guix's bare-hurd64 template.
 ;;
 ;; The guests with another Hurd or GNU Mach load one of those two.
 

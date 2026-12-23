@@ -219,7 +219,16 @@ release_dir="$TEST_DIR/release"
 mkdir -p "$release_dir"
 printf 'image hurd64-v9.qcow2\ndeclaration guix/hurd64-release.scm\nkernel gnumach-1.8\nhurd hurd-0.9\ncpus 1\nlibc glibc-cross-2.41\ndevices ide\n' > "$release_dir/hurd64.manifest"
 printf 'image hurd64-hurdkit-v9.qcow2\ndeclaration guix/hurd64-hurdkit-release.scm\nkernel gnumach-hurdkit-smp-1.8\nhurd hurd-hurdkit-0.9\ncpus 2\nlibc glibc-hurdkit-cross-2.44\ndevices virtio\n' > "$release_dir/hurd64-hurdkit.manifest"
+expect "the release is the guest on Hurdkit's parts, and no other" \
+    guix/hurd64-hurdkit-release.scm "$(release eval 'echo "$RELEASE_SYSTEMS"')"
+expect 'the manifests of a build are those of the released declarations' \
+    "$release_dir/hurd64-hurdkit.manifest" "$(release manifests "$release_dir")"
 notes="$(RELEASE_TAG=v9 release cmd_notes "$release_dir" 2>/dev/null)"
+if [[ "$notes" == *hurd64-hurdkit-v9.qcow2* && "$notes" != *hurd64-v9.qcow2* ]]; then
+    ok 'the notes name the released image only'
+else
+    not_ok 'the notes name the released image only' "$notes"
+fi
 goonix_pin="$(sed -n 's/^(define %goonix-commit "\([0-9a-f]*\)")$/\1/p' "$REPO_ROOT/guix/goonix.scm")"
 hurd_pin="$(sed -n 's/^(define %hurd-hurdkit-commit "\([0-9a-f]*\)")$/\1/p' "$REPO_ROOT/guix/modules/hurdkit/packages/hurd.scm")"
 mach_pin="$(sed -n 's/^(define %gnumach-hurdkit-commit "\([0-9a-f]*\)")$/\1/p' "$REPO_ROOT/guix/modules/hurdkit/packages/hurd.scm")"
@@ -230,8 +239,7 @@ virtio_pin="$(sed -n 's/^(define %virtio-commit "\([0-9a-f]*\)")$/\1/p' "$REPO_R
 missing=""
 for needle in "$goonix_pin" "$hurd_pin" "$mach_pin" "$glibc_pin" "$mig_pin" "$virtio_pin" \
         glibc-hurdkit-cross-2.44 '-M q35' 'hostfwd=tcp:127.0.0.1:2223-:2222' \
-        'empty password' 'ssh -p 2223 root@127.0.0.1' '-smp 2 -snapshot' 'hurd64-v9.qcow2' \
-        'tree/v9'; do
+        'empty password' 'ssh -p 2223 root@127.0.0.1' '-smp 2 -snapshot' 'tree/v9'; do
     [[ -n "$needle" && "$notes" == *"$needle"* ]] || missing+="$needle"$'\n'
 done
 if [[ -z "$missing" ]]; then
@@ -239,8 +247,6 @@ if [[ -z "$missing" ]]; then
 else
     not_ok 'the notes name the pins, the QEMU command and the login' "missing: $missing"
 fi
-plain_line="$(grep -n -F -- '-hda hurd64-v9.qcow2' <<<"$notes" | head -n 1)"
-expect 'the plain image boots on one processor' '' "$(sed -n "$((${plain_line%%:*} - 1))p" <<<"$notes" | grep -o -- '-smp [0-9]*')"
 if grep -A 2 -F -- 'file=hurd64-hurdkit-v9.qcow2' <<<"$notes" | grep -q -- '-device virtio-blk-pci,drive=root' &&
         grep -A 2 -F -- 'file=hurd64-hurdkit-v9.qcow2' <<<"$notes" | grep -q -- '-device virtio-net-pci,netdev=net0' &&
         [[ "$notes" != *'-hda hurd64-hurdkit-v9.qcow2'* ]]; then
@@ -248,9 +254,14 @@ if grep -A 2 -F -- 'file=hurd64-hurdkit-v9.qcow2' <<<"$notes" | grep -q -- '-dev
 else
     not_ok "the image on Hurdkit's parts boots from virtio devices" "$notes"
 fi
-expect "the released guest on Hurdkit's parts expects virtio devices" virtio \
+# RELEASE_SYSTEMS can name the plain guest: an IDE disk, one processor.
+notes="$(RELEASE_SYSTEMS=guix/hurd64-release.scm RELEASE_TAG=v9 release cmd_notes "$release_dir" 2>/dev/null)"
+plain_line="$(grep -n -F -- '-hda hurd64-v9.qcow2' <<<"$notes" | head -n 1)"
+expect 'the plain image boots on one processor' 'qemu-system-x86_64 -M q35 -enable-kvm -m 2048 -snapshot \' \
+    "$(sed -n "$((${plain_line%%:*} - 1))p" <<<"$notes")"
+expect 'the released guest expects virtio devices' virtio \
     "$(release declared_devices guix/hurd64-hurdkit-release.scm)"
-expect 'the plain released guest expects an IDE disk and an e1000' ide \
+expect 'the plain guest expects an IDE disk and an e1000' ide \
     "$(release declared_devices guix/hurd64-release.scm)"
 
 # --- Publishing, with a gh that records its arguments ---

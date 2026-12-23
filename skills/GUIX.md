@@ -14,8 +14,8 @@ Use this skill for work on the Guix guest (`guix/`, `Makefile`,
   Nix's.
 - `guix/hurd64.scm`: the system declaration of the guest, which is
   `guix/hurd64-base.scm` with key-based SSH.
-- `guix/hurd64-release.scm`, `guix/hurd64-hurdkit-release.scm`: the
-  released images (see "Release images").
+- `guix/hurd64-hurdkit-release.scm`: the released image, which is
+  `guix/hurd64-release.scm` on Hurdkit's parts (see "Release images").
 - `guix/goonix.scm`: goonix as the guest's own Guix (same commit as
   `flake.lock`).
 - `Makefile`: the make targets of the guests.
@@ -259,26 +259,30 @@ package would still be built from goonix's glibc.
 
 ### Release images
 
-`guix/hurd64-release.scm` is the plain guest as it is released, and
-`guix/hurd64-hurdkit-release.scm` the same on Hurdkit's parts (see
-"Hurdkit's glibc"), with a virtio disk and network card. Both are
+The released image is `guix/hurd64-hurdkit-release.scm`: the guest of
+`guix/hurd64-release.scm` on Hurdkit's parts (see "Hurdkit's glibc"), with
+a virtio disk and network card. `guix/hurd64-release.scm` is
 `guix/hurd64-base.scm`, the guest without a way in, with the login of
 upstream Guix's bare-hurd64 template
 (`gnu/system/examples/bare-hurd64.tmpl` in goonix): root has an empty
 password, and sshd on port 2222 accepts it. Whoever reaches that port is
-root, so the port may only be forwarded from `127.0.0.1`. They read
-nothing of the building machine, no key of `img/keys/` and no archive
+root, so the port may only be forwarded from `127.0.0.1`. Neither reads
+anything of the building machine, no key of `img/keys/` and no archive
 signing key, so any machine builds the same system. The login is
 `%release-sshd` in `guix/hurd64-release.scm`; its comment says how to make
 it key-only.
 
-`scripts/guix_release.sh` builds them, in `nix develop` on a machine whose
-daemon is goonix:
+The plain guest is not released: it has none of Hurdkit's parts.
+`RELEASE_SYSTEMS=guix/hurd64-release.scm` makes the commands below build
+and check it all the same.
+
+`scripts/guix_release.sh` builds the image, in `nix develop` on a machine
+whose daemon is goonix:
 
 ```sh
 bash scripts/guix_release.sh check
 RELEASE_TAG=TAG bash scripts/guix_release.sh build img/release
-bash scripts/guix_release.sh smoke img/release/hurd64-TAG.qcow2 img/release/hurd64.manifest
+bash scripts/guix_release.sh smoke img/release/hurd64-hurdkit-TAG.qcow2 img/release/hurd64-hurdkit.manifest
 RELEASE_TAG=TAG bash scripts/guix_release.sh notes img/release > img/release/notes.md
 ```
 
@@ -303,8 +307,7 @@ RELEASE_TAG=TAG bash scripts/guix_release.sh notes img/release > img/release/not
   library but the image's, and that it uses the processors its kernel is
   built for. A downloaded image boots with `guix_vm.sh` the same way: link
   it as `hurd64.base.qcow2` into a new `GUIX_DIR` and set
-  `GUIX_LOGIN=empty-password`, and for `hurd64-hurdkit` also
-  `GUIX_ROOT_DISK=virtio-blk GUIX_NIC=virtio`.
+  `GUIX_LOGIN=empty-password GUIX_ROOT_DISK=virtio-blk GUIX_NIC=virtio`.
 - `notes` writes the release notes: the pins, the QEMU command and the
   login.
 
@@ -677,7 +680,7 @@ when its checks pass and prints what failed otherwise.
 |---|---|
 | Scripts and declarations (boots nothing) | `make guix-test` |
 | The guest boots, answers and halts | `make guix-image guix-start guix-ssh-peon guix-stop` |
-| The released images | `RELEASE_TAG=test bash scripts/guix_release.sh build DIR`, then `smoke` for each image and its manifest |
+| The released image | `RELEASE_TAG=test bash scripts/guix_release.sh build DIR`, then `smoke` with the image and its manifest |
 | The guest with Hurdkit's GNU Mach and Hurd | `GUIX_DIR=$PWD/img/guix-hurdkit GUIX_SSH_PORT=2225 GUIX_OS=$PWD/guix/hurd64-hurdkit.scm bash scripts/guix_vm.sh image`, then `start`, `ssh root ps -ef` and `stop` the same way |
 | The platform guest's tests | `make stage1-check` |
 | The Wayland guest's tests | `make stage2-check` |

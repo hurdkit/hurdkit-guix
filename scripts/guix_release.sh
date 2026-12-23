@@ -38,7 +38,7 @@ REPO_ROOT="${GUIX_REPO_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 GUIX="${GUIX:-guix}"
 # The released declarations. An image is named after its declaration
 # without "-release.scm".
-RELEASE_SYSTEMS="${RELEASE_SYSTEMS:-guix/hurd64-release.scm guix/hurd64-hurdkit-release.scm}"
+RELEASE_SYSTEMS="${RELEASE_SYSTEMS:-guix/hurd64-hurdkit-release.scm}"
 # The name of the release; it goes into the file names of the images.
 RELEASE_TAG="${RELEASE_TAG:-dev}"
 # The largest release file that GitHub accepts (its documentation on
@@ -636,9 +636,8 @@ The files are compressed qcow2 images as \`guix system image\` writes them.
 - virtio drivers of \`hurd64-hurdkit\`: [\`$virtio\`](https://github.com/hurdkit/virtio/commit/$virtio)
 - built with: \`${version:-unknown}\`
 
-The GNU Mach, Hurd and glibc of \`hurd64\` are those of the upstream Guix
-commit that goonix is based on. So are the other packages of both images,
-which \`hurd64-hurdkit\` has rebuilt on its own glibc.
+The other packages are those of the upstream Guix commit that goonix is
+based on, rebuilt on this glibc.
 
 ## Boot
 

@@ -1,7 +1,8 @@
-;; The plain guest as it is released (skills/GUIX.md, "Release images"):
-;; guix/hurd64-base.scm with nothing of the machine that builds it, no SSH
-;; key and no archive signing key, so that a build on any machine gives the
-;; same system.
+;; The guest with nothing of the machine that builds it: guix/hurd64-base.scm
+;; without an SSH key or an archive signing key, so that a build on any
+;; machine gives the same system. The released image is this guest on
+;; Hurdkit's parts (guix/hurd64-hurdkit-release.scm; skills/GUIX.md,
+;; "Release images").
 ;;
 ;;     guix system image --image-type=hurd64-qcow2 guix/hurd64-release.scm
 ;;

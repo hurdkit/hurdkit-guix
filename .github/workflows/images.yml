@@ -1,8 +1,8 @@
-# Build the released images (guix/hurd64-release.scm and
-# guix/hurd64-hurdkit-release.scm), boot each once, and publish them as a
-# GitHub release for a pushed tag v*. skills/GUIX.md, "Release images",
-# says how the jobs and caches fit together; the work is done by
-# scripts/ci_runner.sh and scripts/guix_release.sh.
+# Build the released images (RELEASE_SYSTEMS of scripts/guix_release.sh),
+# boot each once, and publish them as a GitHub release for a pushed tag v*.
+# skills/GUIX.md, "Release images", says how the jobs and caches fit
+# together; the work is done by scripts/ci_runner.sh and
+# scripts/guix_release.sh.
 name: images
 
 on:

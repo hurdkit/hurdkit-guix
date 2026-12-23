@@ -5,9 +5,9 @@
 
 - a plain guest (`guix/hurd64.scm`);
 - a guest on Hurdkit's GNU Mach and Hurd (`guix/hurd64-hurdkit.scm`);
-- the released guests, which have nothing of the machine that builds them:
-  the plain one (`guix/hurd64-release.scm`), and one on Hurdkit's GNU Mach,
-  Hurd, glibc and virtio drivers (`guix/hurd64-hurdkit-release.scm`);
+- the released guest, on Hurdkit's GNU Mach, Hurd, glibc and virtio
+  drivers, with nothing of the machine that builds it
+  (`guix/hurd64-hurdkit-release.scm`);
 - a disposable guest that runs the test matrices of Hurdkit's virtio
   drivers (`guix/hurd64-drivers.scm`);
 - the guests of the Wayland and niri work with their gates
@@ -41,11 +41,11 @@ says how.
 ## Released images
 
 A pushed tag `v*` is built on GitHub's runners and published as a release
-of this repository: the released guests as compressed qcow2 files,
-their checksums, and notes that name the pins and give the QEMU command.
-Their root has an empty password, as in upstream Guix's bare-hurd template,
-so forward their SSH port from `127.0.0.1` only. The "Release images"
-section of the guide says how they are built and checked.
+of this repository: the released guest as a compressed qcow2 file, its
+checksum, and notes that name the pins and give the QEMU command. Its root
+has an empty password, as in upstream Guix's bare-hurd template, so forward
+its SSH port from `127.0.0.1` only. The "Release images" section of the
+guide says how it is built and checked.
 
 ## Layout
 

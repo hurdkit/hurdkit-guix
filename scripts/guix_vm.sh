@@ -47,7 +47,7 @@ GUIX_HOST_SIGNING_KEY="${GUIX_HOST_SIGNING_KEY:-/etc/guix/signing-key.pub}"
 GUIX_IMAGE_OPTS="${GUIX_IMAGE_OPTS:-}"
 SSH_KEY_DIR="${SSH_KEY_DIR:-$REPO_ROOT/img/keys}"
 # How ssh logs in: "key", with the account's key from SSH_KEY_DIR, or
-# "empty-password", for the released images, whose root has an empty
+# "empty-password", for the released image, whose root has an empty
 # password that sshd accepts (guix/hurd64-release.scm).
 GUIX_LOGIN="${GUIX_LOGIN:-key}"
 SSH_HOST="${SSH_HOST:-127.0.0.1}"

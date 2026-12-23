@@ -6,8 +6,8 @@
 ;;
 ;; The system is guix/hurd64-base.scm with key-based SSH. The public SSH
 ;; keys of the accounts are read from img/keys/ (root_rsa.pub and
-;; peon_rsa.pub). guix/hurd64-release.scm is the released image, which
-;; has nothing of the building machine.
+;; peon_rsa.pub). guix/hurd64-release.scm is the variant that has nothing of
+;; the building machine.
 
 (use-modules (gnu))
 (use-service-modules ssh)
