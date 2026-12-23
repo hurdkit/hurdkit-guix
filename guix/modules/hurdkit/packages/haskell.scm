@@ -58,7 +58,10 @@
         (local-file (hurdkit-patch "ghc-hurd-commit-mprotect.patch"))
         ;; hurdkit-guix's own: select takes 256 descriptors on the Hurd, so
         ;; the non-threaded RTS waits with poll.
-        (local-file (hurdkit-patch "ghc-hurd-io-wait-poll.patch"))))
+        (local-file (hurdkit-patch "ghc-hurd-io-wait-poll.patch"))
+        ;; hurdkit-guix's own: O_RDWR is O_RDONLY|O_WRONLY on the Hurd, so read a
+        ;; descriptor's mode under the access mask.
+        (local-file (hurdkit-patch "ghc-hurd-fd-mode.patch"))))
 
 ;; The cross toolchain for the target: programs named x86_64-pc-gnu-gcc,
 ;; -ld, -ar, -nm, ... on PATH in the build.  Its libc is Hurdkit's glibc,

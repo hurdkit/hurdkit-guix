@@ -1,0 +1,27 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed GPL-3.0-or-later like the rest of hurdkit-guix.
+#
+# GHC reads a descriptor's access mode by testing the bits of O_WRONLY and
+# O_RDWR.  On GNU/Hurd O_RDONLY, O_WRONLY and O_RDWR are 1, 2 and 3, so a
+# Handle made from a descriptor opened read-only is writable, one opened
+# read-write cannot be read, and so cannot the read end of a pipe (pipes are
+# open both ways there).  Compare the value under the access mask.
+
+--- a/libraries/ghc-internal/src/GHC/Internal/System/Posix/Internals.hs
++++ b/libraries/ghc-internal/src/GHC/Internal/System/Posix/Internals.hs
+@@ -182,10 +182,13 @@
+     flags <- throwErrnoIfMinus1Retry "fdGetMode"
+                 (c_fcntl_read fd const_f_getfl)
+ #endif
++    -- The access mode is a value under a mask, not a set of bits to test
++    -- one by one: on the Hurd O_RDONLY, O_WRONLY and O_RDWR are 1, 2 and 3.
+     let
+-       wH  = (flags .&. o_WRONLY) /= 0
++       acc = flags .&. (o_RDONLY .|. o_WRONLY .|. o_RDWR)
++       wH  = acc == o_WRONLY
+        aH  = (flags .&. o_APPEND) /= 0
+-       rwH = (flags .&. o_RDWR) /= 0
++       rwH = acc == o_RDWR
+ 
+        mode
+          | wH && aH  = AppendMode

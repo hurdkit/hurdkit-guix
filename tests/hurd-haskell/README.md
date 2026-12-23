@@ -125,6 +125,9 @@ with "Unable to commit".
 ./heap-commit race 60 +RTS -N2      # seconds
 ```
 
+`FdModes.hs`: the mode of a `Handle` made from a descriptor, for a file
+opened each way and for the two ends of a pipe.
+
 A cross compiler needs GNU Mach's and the Hurd's headers for some of the C
 files here: inside a Guix build it has them, elsewhere name their directory
 in `CROSS_C_INCLUDE_PATH`.
