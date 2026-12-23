@@ -256,6 +256,10 @@ if publish && grep -q '^release create v9 .*--verify-tag.*SHA256SUMS' "$TEST_DIR
 else
     not_ok 'a new tag gets a release' "$(cat "$TEST_DIR/gh.log" 2>/dev/null)"
 fi
+expect 'a tag without a hyphen is no pre-release' '' "$(grep -o -- --prerelease "$TEST_DIR/gh.log")"
+rm -f "$TEST_DIR/gh.log"
+publish v9-rc.1
+expect 'a tag with a hyphen is a pre-release' --prerelease "$(grep -o -- --prerelease "$TEST_DIR/gh.log")"
 rm -f "$TEST_DIR/gh.log"
 if FAKE_RELEASE_EXISTS=0 publish && grep -q '^release upload v9 .*--clobber' "$TEST_DIR/gh.log" &&
         ! grep -q '^release create' "$TEST_DIR/gh.log"; then

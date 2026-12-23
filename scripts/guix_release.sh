@@ -625,13 +625,15 @@ cmd_publish() {
     [[ -f "$dir/SHA256SUMS" && -f "$dir/notes.md" ]] ||
         die "$dir has no SHA256SUMS or notes.md; run build and notes first"
     (cd "$dir" && sha256sum --quiet -c SHA256SUMS) || die "the files in $dir do not match SHA256SUMS"
-    local -a files=("$dir"/*.qcow2 "$dir/SHA256SUMS")
+    local -a files=("$dir"/*.qcow2 "$dir/SHA256SUMS") kind=()
+    # As in semantic versioning: v1.0-rc.1 is a pre-release of v1.0.
+    [[ "$RELEASE_TAG" != *-* ]] || kind=(--prerelease)
     if "$GH" release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
         say "release $RELEASE_TAG exists; replacing its files"
         "$GH" release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}"
         "$GH" release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$dir/notes.md"
     else
-        "$GH" release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+        "$GH" release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag "${kind[@]}" \
             --title "$RELEASE_TAG" --notes-file "$dir/notes.md" "${files[@]}"
     fi
 }
