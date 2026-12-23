@@ -399,7 +399,7 @@ cmd_build() {
     (( $# == 1 )) || die "usage: guix_release.sh build DIR"
     require_goonix
     local dir="$1" declaration name options image_drv store_image system \
-        partition_drv partition file size
+        partition_drv partition libc file size
     mkdir -p "$dir" "$RELEASE_ROOTS"
     dir="$(cd "$dir" && pwd)"
     for declaration in $RELEASE_SYSTEMS; do
@@ -422,6 +422,7 @@ cmd_build() {
             die "the system or the root partition of $store_image is not in the store"
         check_translators "$partition_drv"
         check_no_builder_keys "$system" "$partition"
+        libc="$(system_libc "$system")"
         file="$name-$RELEASE_TAG.qcow2"
         rm -f "$dir/$file"
         cp "$store_image" "$dir/$file"
@@ -438,11 +439,37 @@ cmd_build() {
             echo "kernel $(store_name "$(readlink -f "$system/kernel")")"
             echo "hurd $(store_name "$(readlink -f "$system/hurd")")"
             echo "cpus $(kernel_cpus "$system")"
+            echo "libc $libc"
+            echo "devices $(declared_devices "$declaration")"
         } > "$dir/$name.manifest"
         say "$declaration: $dir/$file"
     done
     (cd "$dir" && sha256sum -- *.qcow2 > SHA256SUMS)
     say "checksums in $dir/SHA256SUMS"
+}
+
+# The Hurd's C library in the closure of SYSTEM. Its files are the guest's
+# programs and what they load, so there has to be exactly one; the closure
+# also names Linux programs that scripts refer to, with a libc of their own.
+system_libc() {
+    local item found=()
+    while read -r item; do
+        [[ ! -e "$item/lib/libc.so.0.3" ]] || found+=("$(store_name "$item")")
+    done < <("$GUIX" size "$1" | awk '$1 ~ /^\// {print $1}')
+    (( ${#found[@]} == 1 )) ||
+        die "the closure of $1 has ${#found[@]} C libraries for the Hurd: ${found[*]:-none}"
+    echo "${found[0]}"
+}
+
+# How the guest of DECLARATION expects its disk and network card: "virtio"
+# for an operating system on Hurdkit's parts, else "ide" (an IDE disk and an
+# e1000).
+declared_devices() {
+    if grep -q '^(operating-system-on-hurdkit' "$(declaration_file "$1")"; then
+        echo virtio
+    else
+        echo ide
+    fi
 }
 
 # The processors that the kernel of SYSTEM is built for: the --enable-ncpus
@@ -473,12 +500,14 @@ manifest_value() {
 
 cmd_smoke() {
     (( $# >= 1 && $# <= 2 )) || die "usage: guix_release.sh smoke IMAGE [MANIFEST]"
-    local image manifest="${2:-}" dir cpus=1 hurd="" output rc=0
+    local image manifest="${2:-}" dir cpus=1 hurd="" libc="" devices=ide rc=0
     image="$(readlink -f "$1")"
     [[ -f "$image" ]] || die "no image: $1"
     if [[ -n "$manifest" ]]; then
         cpus="$(manifest_value "$manifest" cpus)"
         hurd="$(manifest_value "$manifest" hurd)"
+        libc="$(manifest_value "$manifest" libc)"
+        devices="$(manifest_value "$manifest" devices)"
     fi
     dir="$(mktemp -d "${TMPDIR:-/tmp}/guix-release-smoke.XXXXXX")"
     # guix_vm.sh boots an overlay of its base image; the released file is
@@ -487,13 +516,15 @@ cmd_smoke() {
     local -a vm=(env GUIX_DIR="$dir" GUIX_SSH_PORT="$SMOKE_SSH_PORT"
         GUIX_LOGIN=empty-password GUIX_MEMORY="$SMOKE_MEMORY"
         GUIX_CPUS="$([[ "$cpus" == 1 ]] || echo "$cpus")"
+        GUIX_ROOT_DISK="$([[ "$devices" == virtio ]] && echo virtio-blk || echo ide)"
+        GUIX_NIC="$([[ "$devices" == virtio ]] && echo virtio || echo e1000)"
         GUIX_DISPLAY=none GUIX_GPU=none
         bash "$SCRIPT_DIR/guix_vm.sh")
     if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
         # Without KVM a boot takes many minutes.
         vm=(env GUIX_BOOT_TIMEOUT="${GUIX_BOOT_TIMEOUT:-1200}" "${vm[@]}")
     fi
-    say "booting $image (port $SMOKE_SSH_PORT, $cpus processor(s))"
+    say "booting $image (port $SMOKE_SSH_PORT, $cpus processor(s), $devices devices)"
     if ! "${vm[@]}" start; then
         say "the guest did not let root in; serial logs in $dir"
         return 1
@@ -509,7 +540,7 @@ cmd_smoke() {
     return "$rc"
 }
 
-# The checks of a booted release guest; vm, cpus and hurd come from
+# The checks of a booted release guest; vm, cpus, hurd and libc come from
 # cmd_smoke.
 smoke_checks() {
     local output others
@@ -528,6 +559,13 @@ smoke_checks() {
         [[ -z "$others" ]] || { say "translators of another Hurd run: $others"; return 1; }
         say "guest: every translator is from $hurd"
     fi
+    if [[ -n "$libc" ]]; then
+        output="$("${vm[@]}" ssh root 'ls -d /gnu/store/*/lib/libc.so.0.3')" ||
+            { say "the guest has no C library in its store"; return 1; }
+        others="$(grep -v -- "-$libc/lib/" <<<"$output" || true)"
+        [[ -z "$others" ]] || { say "the guest has another C library: $others"; return 1; }
+        say "guest: the only C library is $libc"
+    fi
     output="$("${vm[@]}" ssh root nproc)" || { say "nproc failed in the guest"; return 1; }
     [[ "$output" == "$cpus" ]] ||
         { say "the guest uses $output processor(s), expected $cpus"; return 1; }
@@ -538,14 +576,38 @@ pin() {
     sed -n "s/^(define $1 \"\\([0-9a-f]*\\)\")\$/\\1/p" "$2"
 }
 
+# The QEMU options, for the release notes, that attach the disk FILE and the
+# network card net0 as DEVICES ("ide" or "virtio") says; guix_vm.sh attaches
+# them the same way for the smoke test.
+qemu_devices() {
+    if [[ "$1" == virtio ]]; then
+        cat <<EOF
+    -drive if=none,id=root,file=$2,format=qcow2 \\
+    -device virtio-blk-pci,drive=root,disable-legacy=off,addr=0x5 \\
+    -device virtio-net-pci,netdev=net0,disable-legacy=off,addr=0x6 \\
+EOF
+    else
+        cat <<EOF
+    -hda $2 \\
+    -device e1000,netdev=net0 \\
+EOF
+    fi
+}
+
 cmd_notes() {
     (( $# == 1 )) || die "usage: guix_release.sh notes DIR"
-    local dir="$1" manifest list file goonix gnumach hurd cpus smp_option version
+    local dir="$1" manifest list file cpus smp_option version
+    local packages="$REPO_ROOT/guix/modules/hurdkit/packages"
+    local goonix gnumach hurd glibc mig virtio
     list="$(manifests "$dir")" || exit 1
     goonix="$(pin %goonix-commit "$REPO_ROOT/guix/goonix.scm")"
-    gnumach="$(pin %gnumach-hurdkit-commit "$REPO_ROOT/guix/modules/hurdkit/packages/hurd.scm")"
-    hurd="$(pin %hurd-hurdkit-commit "$REPO_ROOT/guix/modules/hurdkit/packages/hurd.scm")"
-    [[ -n "$goonix" && -n "$gnumach" && -n "$hurd" ]] || die "could not read the pins"
+    gnumach="$(pin %gnumach-hurdkit-commit "$packages/hurd.scm")"
+    hurd="$(pin %hurd-hurdkit-commit "$packages/hurd.scm")"
+    glibc="$(pin %glibc-hurdkit-commit "$packages/libc.scm")"
+    mig="$(pin %mig-hurdkit-commit "$packages/libc.scm")"
+    virtio="$(pin %virtio-commit "$packages/virtio.scm")"
+    [[ -n "$goonix" && -n "$gnumach" && -n "$hurd" && -n "$glibc" &&
+        -n "$mig" && -n "$virtio" ]] || die "could not read the pins"
     version="$("$GUIX" --version 2>/dev/null | sed -n 1p)" || true
     cat <<EOF
 64-bit GNU/Hurd guests built from \`$RELEASE_TAG\` of this repository by
@@ -553,11 +615,11 @@ cmd_notes() {
 
 ## Images
 
-| File | Declaration | GNU Mach | Hurd |
-|---|---|---|---|
+| File | Declaration | GNU Mach | Hurd | C library |
+|---|---|---|---|---|
 EOF
     for manifest in $list; do
-        echo "| \`$(manifest_value "$manifest" image)\` | \`$(manifest_value "$manifest" declaration)\` | \`$(manifest_value "$manifest" kernel)\` | \`$(manifest_value "$manifest" hurd)\` |"
+        echo "| \`$(manifest_value "$manifest" image)\` | \`$(manifest_value "$manifest" declaration)\` | \`$(manifest_value "$manifest" kernel)\` | \`$(manifest_value "$manifest" hurd)\` | \`$(manifest_value "$manifest" libc)\` |"
     done
     cat <<EOF
 
@@ -569,10 +631,14 @@ The files are compressed qcow2 images as \`guix system image\` writes them.
 - goonix: [\`$goonix\`](https://github.com/hurdkit/goonix/commit/$goonix)
 - GNU Mach of \`hurd64-hurdkit\`: [\`$gnumach\`](https://github.com/hurdkit/gnumach/commit/$gnumach)
 - Hurd of \`hurd64-hurdkit\`: [\`$hurd\`](https://github.com/hurdkit/hurd/commit/$hurd)
+- glibc of \`hurd64-hurdkit\`: [\`$glibc\`](https://github.com/hurdkit/glibc/commit/$glibc)
+- MIG that built it: [\`$mig\`](https://github.com/hurdkit/mig/commit/$mig)
+- virtio drivers of \`hurd64-hurdkit\`: [\`$virtio\`](https://github.com/hurdkit/virtio/commit/$virtio)
 - built with: \`${version:-unknown}\`
 
-The other packages, and the GNU Mach and Hurd of \`hurd64\`, are those of
-the upstream Guix commit that goonix is based on.
+The GNU Mach, Hurd and glibc of \`hurd64\` are those of the upstream Guix
+commit that goonix is based on. So are the other packages of both images,
+which \`hurd64-hurdkit\` has rebuilt on its own glibc.
 
 ## Boot
 
@@ -587,8 +653,7 @@ EOF
 
 \`\`\`sh
 qemu-system-x86_64 -M q35 -enable-kvm -m 2048$smp_option -snapshot \\
-    -hda $file \\
-    -device e1000,netdev=net0 \\
+$(qemu_devices "$(manifest_value "$manifest" devices)" "$file")
     -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2223-:2222 -nographic
 \`\`\`
 
@@ -607,6 +672,8 @@ ssh -p 2223 root@127.0.0.1
   forward it from an address that others can reach.
 - \`-M q35\` is required; the default machine type gives the 64-bit Hurd
   memory problems.
+- \`hurd64-hurdkit\` boots from a virtio disk and uses a virtio network card,
+  attached as above.
 - \`-snapshot\` discards what the guest writes. For a disk that keeps it,
   copy the image first (\`qemu-img convert -O qcow2 FILE disk.qcow2\`) and
   boot the copy without \`-snapshot\`.

@@ -217,14 +217,19 @@ if KEY_MATERIAL='#CCCC#' no_keys; then not_ok 'key material in the partition is 
 # --- Release notes ---
 release_dir="$TEST_DIR/release"
 mkdir -p "$release_dir"
-printf 'image hurd64-v9.qcow2\ndeclaration guix/hurd64-release.scm\nkernel gnumach-1.8\nhurd hurd-0.9\ncpus 1\n' > "$release_dir/hurd64.manifest"
-printf 'image hurd64-hurdkit-v9.qcow2\ndeclaration guix/hurd64-hurdkit-release.scm\nkernel gnumach-hurdkit-smp-1.8\nhurd hurd-hurdkit-0.9\ncpus 2\n' > "$release_dir/hurd64-hurdkit.manifest"
+printf 'image hurd64-v9.qcow2\ndeclaration guix/hurd64-release.scm\nkernel gnumach-1.8\nhurd hurd-0.9\ncpus 1\nlibc glibc-cross-2.41\ndevices ide\n' > "$release_dir/hurd64.manifest"
+printf 'image hurd64-hurdkit-v9.qcow2\ndeclaration guix/hurd64-hurdkit-release.scm\nkernel gnumach-hurdkit-smp-1.8\nhurd hurd-hurdkit-0.9\ncpus 2\nlibc glibc-hurdkit-cross-2.44\ndevices virtio\n' > "$release_dir/hurd64-hurdkit.manifest"
 notes="$(RELEASE_TAG=v9 release cmd_notes "$release_dir" 2>/dev/null)"
 goonix_pin="$(sed -n 's/^(define %goonix-commit "\([0-9a-f]*\)")$/\1/p' "$REPO_ROOT/guix/goonix.scm")"
 hurd_pin="$(sed -n 's/^(define %hurd-hurdkit-commit "\([0-9a-f]*\)")$/\1/p' "$REPO_ROOT/guix/modules/hurdkit/packages/hurd.scm")"
 mach_pin="$(sed -n 's/^(define %gnumach-hurdkit-commit "\([0-9a-f]*\)")$/\1/p' "$REPO_ROOT/guix/modules/hurdkit/packages/hurd.scm")"
+libc_module="$REPO_ROOT/guix/modules/hurdkit/packages/libc.scm"
+glibc_pin="$(sed -n 's/^(define %glibc-hurdkit-commit "\([0-9a-f]*\)")$/\1/p' "$libc_module")"
+mig_pin="$(sed -n 's/^(define %mig-hurdkit-commit "\([0-9a-f]*\)")$/\1/p' "$libc_module")"
+virtio_pin="$(sed -n 's/^(define %virtio-commit "\([0-9a-f]*\)")$/\1/p' "$REPO_ROOT/guix/modules/hurdkit/packages/virtio.scm")"
 missing=""
-for needle in "$goonix_pin" "$hurd_pin" "$mach_pin" '-M q35' 'hostfwd=tcp:127.0.0.1:2223-:2222' \
+for needle in "$goonix_pin" "$hurd_pin" "$mach_pin" "$glibc_pin" "$mig_pin" "$virtio_pin" \
+        glibc-hurdkit-cross-2.44 '-M q35' 'hostfwd=tcp:127.0.0.1:2223-:2222' \
         'empty password' 'ssh -p 2223 root@127.0.0.1' '-smp 2 -snapshot' 'hurd64-v9.qcow2' \
         'tree/v9'; do
     [[ -n "$needle" && "$notes" == *"$needle"* ]] || missing+="$needle"$'\n'
@@ -236,6 +241,17 @@ else
 fi
 plain_line="$(grep -n -F -- '-hda hurd64-v9.qcow2' <<<"$notes" | head -n 1)"
 expect 'the plain image boots on one processor' '' "$(sed -n "$((${plain_line%%:*} - 1))p" <<<"$notes" | grep -o -- '-smp [0-9]*')"
+if grep -A 2 -F -- 'file=hurd64-hurdkit-v9.qcow2' <<<"$notes" | grep -q -- '-device virtio-blk-pci,drive=root' &&
+        grep -A 2 -F -- 'file=hurd64-hurdkit-v9.qcow2' <<<"$notes" | grep -q -- '-device virtio-net-pci,netdev=net0' &&
+        [[ "$notes" != *'-hda hurd64-hurdkit-v9.qcow2'* ]]; then
+    ok "the image on Hurdkit's parts boots from virtio devices"
+else
+    not_ok "the image on Hurdkit's parts boots from virtio devices" "$notes"
+fi
+expect "the released guest on Hurdkit's parts expects virtio devices" virtio \
+    "$(release declared_devices guix/hurd64-hurdkit-release.scm)"
+expect 'the plain released guest expects an IDE disk and an e1000' ide \
+    "$(release declared_devices guix/hurd64-release.scm)"
 
 # --- Publishing, with a gh that records its arguments ---
 cat > "$TEST_DIR/goonix/bin/gh" <<'SH'
@@ -293,6 +309,8 @@ else
 fi
 
 # --- With goonix: the image derivations have the shape image_chain knows ---
+# Without grafts, whose derivations need the packages built (guix-packages.t):
+# on Hurdkit's glibc that is every package of the guest.
 if ! guix --version 2>/dev/null | head -n 1 | grep -q goonix ||
         ! guix build --version >/dev/null 2>&1 ||
         [[ ! -S "${GUIX_DAEMON_SOCKET:-/var/guix/daemon-socket/socket}" ]]; then
@@ -302,8 +320,10 @@ if ! guix --version 2>/dev/null | head -n 1 | grep -q goonix ||
     done
 else
     export GUILE_AUTO_COMPILE=0
+    printf '#!/bin/sh\ncommand=$1\nshift\nexec guix "$command" --no-grafts "$@"\n' > "$TEST_DIR/ungrafted"
+    chmod +x "$TEST_DIR/ungrafted"
     for declaration in guix/hurd64-release.scm guix/hurd64-hurdkit-release.scm; do
-        if chain="$(GUIX=guix release prerequisites "$declaration" 2>"$TEST_DIR/chain.err")" &&
+        if chain="$(GUIX="$TEST_DIR/ungrafted" release prerequisites "$declaration" 2>"$TEST_DIR/chain.err")" &&
                 grep -q -- '-system\.drv$' <<<"$chain"; then
             ok "the image chain of $declaration is found"
         else

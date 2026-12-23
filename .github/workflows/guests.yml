@@ -192,10 +192,8 @@ jobs:
         include:
           - check: guix-test
             run: make guix-test
-            # tests/guix-release.t computes the image chain of the released
-            # declarations, and for that the guest's goonix has to be in the
-            # store. No farm has it: after a move of the goonix pin this
-            # check cross-builds it, a long build on a runner.
+            # tests/gnumach-headers.t builds the headers of GNU Mach from
+            # both of its pins; the other tests only compute derivations.
             minutes: 90
           - check: stage0-check
             declaration: guix/hurd64.scm

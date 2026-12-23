@@ -48,9 +48,10 @@ with key-based SSH.
 - This document states no counts, durations, versions or test results. A
   pin or a default that moves must not make it wrong: name the variable or
   the command that tells instead.
-- Never edit goonix for this work, and never change the guest's glibc:
-  every package links against it, so a changed glibc rebuilds the whole
-  guest locally.
+- Never edit goonix for this work, and never change goonix's glibc: every
+  package links against it, so a changed glibc rebuilds the whole guest
+  locally. Only a guest on Hurdkit's parts has another one, from this
+  repository's own toolchain (see "Hurdkit's glibc"), and pays that price.
 
 ## Procedure
 
@@ -218,9 +219,9 @@ does not compile breaks every image build: `make guix-test` (its
 
 `(hurdkit packages hurd)` has `gnumach-hurdkit` (Hurdkit's GNU Mach, with
 its shared-interrupt fixes) and `hurd-hurdkit`, a newer Hurd, each at a
-commit that the module pins. `hurd-hurdkit` carries two compatibility
-patches for goonix's older rumpkernel and GNU Mach headers, and builds
-serially (G23).
+commit that the module pins. `hurd-hurdkit` carries compatibility patches
+for goonix's older rumpkernel and GNU Mach headers, and builds serially
+(G23).
 
 `gnumach-hurdkit-smp` is the same kernel source built for several
 processors (`--enable-ncpus`, a compile-time upper bound that the module
@@ -237,12 +238,32 @@ whose services otherwise keep starting goonix's default Hurd. In such a
 guest, `ps -ef` shows every translator from the one Hurd.
 `guix/hurd64-hurdkit.scm` is the guest with both.
 
+### Hurdkit's glibc
+
+`(hurdkit packages libc)` has Hurdkit's glibc and MIG at pinned commits, the
+cross gcc built with them, and `hurdkit-target-variant`, which rebuilds a
+package and all that it uses in the guest with that toolchain. A guest gets
+it through `operating-system-on-hurdkit` of `(hurdkit system base)`: the
+operating system it returns has Hurdkit's GNU Mach, Hurd and glibc, its root
+disk on virtio-blk and its network card on virtio-net. Boot such a guest
+with `GUIX_ROOT_DISK=virtio-blk GUIX_NIC=virtio`.
+
+No build farm has any package of such a guest, so its first build compiles
+the toolchain and every package. A moved pin of glibc, MIG or the GNU Mach
+headers does that again, and so does one of the Hurd, whose headers the
+toolchain uses. The headers' pin is apart from the kernel's for that reason:
+move it when `tests/gnumach-headers.t` fails, which says that a new kernel
+changed them. Before a build, `tests/toolchain-cycle.t` and
+`tests/target-libc.t` say whether the toolchain needs itself, and whether a
+package would still be built from goonix's glibc.
+
 ### Release images
 
 `guix/hurd64-release.scm` is the plain guest as it is released, and
-`guix/hurd64-hurdkit-release.scm` the same on Hurdkit's GNU Mach and Hurd
-(as `guix/hurd64-hurdkit.scm`). Both are `guix/hurd64-base.scm`, the guest
-without a way in, with the login of upstream Guix's bare-hurd64 template
+`guix/hurd64-hurdkit-release.scm` the same on Hurdkit's parts (see
+"Hurdkit's glibc"), with a virtio disk and network card. Both are
+`guix/hurd64-base.scm`, the guest without a way in, with the login of
+upstream Guix's bare-hurd64 template
 (`gnu/system/examples/bare-hurd64.tmpl` in goonix): root has an empty
 password, and sshd on port 2222 accepts it. Whoever reaches that port is
 root, so the port may only be forwarded from `127.0.0.1`. They read
@@ -262,8 +283,10 @@ RELEASE_TAG=TAG bash scripts/guix_release.sh notes img/release > img/release/not
 ```
 
 - `check` lists what a build would build and fails when that includes a
-  package other than goonix and this repository's own: a build farm does
-  not answer, or the goonix pin left the commits that the farms built (G2).
+  package other than goonix, this repository's own and what is built from
+  them, such as the packages of the guest on Hurdkit's glibc: a build farm
+  does not answer, or the goonix pin left the commits that the farms built
+  (G2).
   With every package in the store it builds with `--no-substitutes`, so a
   filled store does not need the farms.
 - `prefetch` builds or downloads everything the images need, but not the
@@ -276,10 +299,12 @@ RELEASE_TAG=TAG bash scripts/guix_release.sh notes img/release > img/release/not
   translators (G4).
 - `smoke` boots an image the way the release notes say, logs in as root
   with the empty password, and checks that the guest's Guix is goonix, that
-  every translator comes from the image's Hurd, and that the guest uses the
-  processors its kernel is built for. A downloaded image boots with
-  `guix_vm.sh` the same way: link it as `hurd64.base.qcow2` into a new
-  `GUIX_DIR` and set `GUIX_LOGIN=empty-password`.
+  every translator comes from the image's Hurd, that the guest has no C
+  library but the image's, and that it uses the processors its kernel is
+  built for. A downloaded image boots with `guix_vm.sh` the same way: link
+  it as `hurd64.base.qcow2` into a new `GUIX_DIR` and set
+  `GUIX_LOGIN=empty-password`, and for `hurd64-hurdkit` also
+  `GUIX_ROOT_DISK=virtio-blk GUIX_NIC=virtio`.
 - `notes` writes the release notes: the pins, the QEMU command and the
   login.
 
@@ -306,7 +331,8 @@ runners:
    `smoke` for each image, and `notes`.
 3. Job `release`, for a tag `v*` only and the only job that may write:
    `guix_release.sh publish` creates the release with the images,
-   `SHA256SUMS` and the notes.
+   `SHA256SUMS` and the notes, as a pre-release when the tag has a hyphen
+   (`v1.0-rc.1`).
 
 It runs for a pushed tag `v*` (a release), for pushes to `main` that touch
 the build, by hand (`workflow_dispatch`: the images as an artifact of the
@@ -316,8 +342,12 @@ The scheduled run reads them before GitHub evicts caches that nobody read
 (GitHub's documentation on dependency caching says when), and shows a
 broken farm or pin before a release. With the caches filled, a run needs
 the build farms only for what the cached store lacks. A run without them
-downloads from the farms and cross-builds goonix again, within the job's
-time limit; `prefetch` saves what it got when it is stopped.
+downloads from the farms, cross-builds goonix again and compiles the guest
+on Hurdkit's glibc from its toolchain on; the same happens after a pin of
+that toolchain moved. That can take longer than the time limit of the
+`prefetch` step. The store is saved then too: run the workflow again on
+`main` until it passes, and only then push the tag, whose run finds
+everything in the cache.
 
 `.github/workflows/test.yml` runs `make guix-test` and shellcheck of the
 scripts that CI runs, for pull requests and pushes to `main`; it builds

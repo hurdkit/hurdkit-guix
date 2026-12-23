@@ -5,9 +5,9 @@
 
 - a plain guest (`guix/hurd64.scm`);
 - a guest on Hurdkit's GNU Mach and Hurd (`guix/hurd64-hurdkit.scm`);
-- the released forms of those two, which have nothing of the machine that
-  builds them (`guix/hurd64-release.scm`,
-  `guix/hurd64-hurdkit-release.scm`);
+- the released guests, which have nothing of the machine that builds them:
+  the plain one (`guix/hurd64-release.scm`), and one on Hurdkit's GNU Mach,
+  Hurd, glibc and virtio drivers (`guix/hurd64-hurdkit-release.scm`);
 - a disposable guest that runs the test matrices of Hurdkit's virtio
   drivers (`guix/hurd64-drivers.scm`);
 - the guests of the Wayland and niri work with their gates
@@ -15,9 +15,9 @@
   reference guest for the graphics harness (`guix/linux-reference.scm`).
 
 Nothing here is built from a checkout of another repository. GNU Mach, the
-Hurd, the virtio drivers, their test matrices and hurd-epoll-shim are Guix
-packages at pinned commits, in `guix/modules/hurdkit/packages/`. A pin
-moves only when someone moves it.
+Hurd, glibc, MIG, the virtio drivers, their test matrices and
+hurd-epoll-shim are Guix packages at pinned commits, in
+`guix/modules/hurdkit/packages/`. A pin moves only when someone moves it.
 
 ## Quick start
 

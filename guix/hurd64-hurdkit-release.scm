@@ -1,11 +1,13 @@
-;; The released guest on Hurdkit's GNU Mach and Hurd: guix/hurd64-release.scm
-;; with the kernel and the Hurd of guix/hurd64-hurdkit.scm. Build it with
+;; The released guest on Hurdkit's parts: guix/hurd64-release.scm with its
+;; GNU Mach, its Hurd and its glibc, the root disk on virtio-blk and the
+;; network card on virtio-net ((hurdkit system base)). Build it with
 ;; -L guix/modules:
 ;;
 ;;     guix system image -L guix/modules --image-type=hurd64-qcow2 \
 ;;         guix/hurd64-hurdkit-release.scm
-(use-modules (hurdkit packages hurd)
-             (hurdkit system))
+;;
+;; scripts/guix_release.sh boots it with a virtio disk and card, and its
+;; release notes give the QEMU command.
+(use-modules (hurdkit system base))
 
-(operating-system-with-hurd (load "hurd64-release.scm") hurd-hurdkit
-                            #:kernel gnumach-hurdkit-smp)
+(operating-system-on-hurdkit (load "hurd64-release.scm"))
