@@ -1,0 +1,98 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed GPL-3.0-or-later like the rest of hurdkit-guix.
+#
+# The non-threaded RTS waits for descriptors with select.  On GNU/Hurd
+# glibc's fd_set holds 256 descriptors (1024 on Linux) and select fails with
+# EINVAL above that, so a program waiting on a higher one exits with "file
+# descriptor N out of range for select (0--256)".  Keep sets of Linux's size
+# and wait with poll.  The threaded RTS does not use this file.
+--- a/rts/posix/Select.c
++++ b/rts/posix/Select.c
+@@ -38,6 +38,87 @@
+ 
+ #if !defined(THREADED_RTS)
+ 
++#if defined(gnu_HOST_OS)
++// glibc's fd_set holds 256 descriptors on the Hurd, and select fails with
++// EINVAL above that; on Linux the limit is 1024.  Use sets of Linux's size in
++// this file and wait with poll, which has no such limit.
++#include <limits.h>
++#include <poll.h>
++
++#define RTS_FD_SETSIZE 1024
++
++typedef struct {
++    unsigned char bits[RTS_FD_SETSIZE / 8];
++} rts_fd_set;
++
++#undef FD_SETSIZE
++#undef FD_ZERO
++#undef FD_SET
++#undef FD_ISSET
++#define fd_set rts_fd_set
++#define FD_SETSIZE RTS_FD_SETSIZE
++#define FD_ZERO(set) memset((set), 0, sizeof(rts_fd_set))
++#define FD_SET(fd, set) ((set)->bits[(fd) / 8] |= 1 << ((fd) % 8))
++#define FD_ISSET(fd, set) (((set)->bits[(fd) / 8] >> ((fd) % 8)) & 1)
++
++// What select does, for the calls made here.  As in glibc's select on the
++// Hurd, an error on a descriptor counts as readiness, a closed descriptor
++// fails the call with EBADF, and the sets are unchanged on failure.
++static int rtsSelect(int nfds, fd_set *rfd, fd_set *wfd, struct timeval *tv)
++{
++    struct pollfd fds[FD_SETSIZE];
++    int i, n = 0, ready = 0, timeout = -1;
++
++    for (i = 0; i < nfds; i++) {
++        short events = 0;
++        if (rfd != NULL && FD_ISSET(i, rfd)) events |= POLLIN;
++        if (wfd != NULL && FD_ISSET(i, wfd)) events |= POLLOUT;
++        if (events != 0) {
++            fds[n].fd = i;
++            fds[n].events = events;
++            n++;
++        }
++    }
++    if (tv != NULL) {
++        // as select does
++        if (tv->tv_sec < 0 || tv->tv_usec < 0 || tv->tv_usec >= 1000000) {
++            errno = EINVAL;
++            return -1;
++        }
++        // rounded up, so as not to wake before a delay is over; a wait cut
++        // short at INT_MAX is taken up again by the caller's loop
++        timeout = tv->tv_sec >= INT_MAX / 1000 - 1
++            ? INT_MAX
++            : (int)(tv->tv_sec * 1000 + (tv->tv_usec + 999) / 1000);
++    }
++    if (poll(fds, n, timeout) < 0) {
++        return -1;
++    }
++    for (i = 0; i < n; i++) {
++        if (fds[i].revents & POLLNVAL) {
++            errno = EBADF;
++            return -1;
++        }
++    }
++    if (rfd != NULL) FD_ZERO(rfd);
++    if (wfd != NULL) FD_ZERO(wfd);
++    for (i = 0; i < n; i++) {
++        short events = fds[i].events, revents = fds[i].revents;
++        if (revents & (POLLERR | POLLHUP)) revents |= events;
++        if (events & revents & POLLIN) {
++            FD_SET(fds[i].fd, rfd);
++            ready++;
++        }
++        if (events & revents & POLLOUT) {
++            FD_SET(fds[i].fd, wfd);
++            ready++;
++        }
++    }
++    return ready;
++}
++#define select(nfds, rfd, wfd, efd, tv) rtsSelect((nfds), (rfd), (wfd), (tv))
++#endif
++
+ // The target time for a threadDelay is stored in a one-word quantity
+ // in the TSO (tso->block_info.target).  On a 32-bit machine we
+ // therefore can't afford to use nanosecond resolution because it

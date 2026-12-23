@@ -93,7 +93,10 @@ them, and the timer tick must still preempt.
 with the numbers, where as many plain C threads cannot either, as on one
 CPU); safe foreign calls, and signal handlers, while every capability
 is busy; thousands of `threadDelay` and `registerDelay` timers, none early;
-descriptor waits on 400 pipes, which needs descriptors above 256; an idle
+descriptor waits on 400 pipes, which needs descriptors above 256, the limit
+of select on the Hurd, and waits on such descriptors for writing, for the end
+of a pipe and on a closed one, and (non-threaded) the exception for a
+descriptor closed under a wait, below and above that limit; an idle
 program collects and runs finalizers (`-I0.3`), and does not with `-I0`; a
 program that only waits takes little processor time; the thread number the
 eventlog records is each OS thread's own and never 0.

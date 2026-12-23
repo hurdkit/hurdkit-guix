@@ -13,6 +13,11 @@
 --   register-delay  thousands of registerDelay timers (threaded runtime)
 --   fds-small       descriptor waits on 100 pipes
 --   fds             descriptor waits on 400 pipes, past descriptor 256
+--   fd-closed       the exception for a descriptor closed under a wait
+--                   (non-threaded runtime)
+--   fd-states       waits on descriptors past 256: for writing, for the end
+--                   of a pipe, and (non-threaded runtime) on a descriptor
+--                   closed before the runtime looks at it
 --   idle-gc         an idle program collects and runs finalizers
 --                   (threaded runtime, run with +RTS -I0.3)
 --   no-idle-gc      it does not with +RTS -I0, so idle-gc measures the
@@ -37,6 +42,7 @@ import Foreign hiding (void)
 import Foreign.C
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Conc (getNumProcessors)
+import GHC.IO.Exception (IOException (..))
 import System.Environment
 import System.Exit
 import System.IO
@@ -247,6 +253,78 @@ descriptors n = do
     put :: Fd -> Word8 -> IO ()
     put fd byte = with byte $ \buf -> void (fdWriteBuf fd buf 1)
 
+-- | A pipe whose ends are moved to the descriptors N and N + 1.
+pipeAt :: Fd -> IO (Fd, Fd)
+pipeAt n = do
+  (r, w) <- createPipe
+  r' <- dupTo r n
+  w' <- dupTo w (n + 1)
+  closeFd r >> closeFd w
+  pure (r', w')
+
+-- | Start a wait and give it time to begin.  The action returned gives how
+-- it ended, or Nothing if it has not after five seconds.
+waiting :: IO () -> IO (IO (Maybe (Either SomeException ())))
+waiting act = do
+  box <- newEmptyMVar
+  _ <- forkIO (try act >>= putMVar box)
+  threadDelay 100000
+  pure (timeout 5000000 (takeMVar box))
+
+-- | A thread waits on the descriptor AT and another on a good one, and the
+-- program closes the first.  Its thread must get awaitEvent's IOError for
+-- EBADF, and the other wait must go on.  Only the non-threaded runtime
+-- notices such a descriptor.
+refusedAt :: Fd -> IO Verdict
+refusedAt at = do
+  (good, feed) <- pipeAt (at + 2)
+  (bad, _) <- pipeAt at
+  other <- waiting (threadWaitRead good)
+  failing <- waiting (threadWaitRead bad)
+  closeFd bad
+  refusal <- failing
+  _ <- with (1 :: Word8) $ \byte -> fdWriteBuf feed byte 1
+  went <- other
+  let Errno badDescriptor = eBADF
+      refused = case refusal of
+        Just (Left e) | Just io <- fromException e ->
+          ioe_errno io == Just badDescriptor
+            && ioe_location io == "awaitEvent"
+        _ -> False
+      woken = maybe False (either (const False) (const True)) went
+      said = case refusal of
+        Nothing -> "nothing"
+        Just (Right ()) -> "woken"
+        Just (Left e) -> show e
+  pure ( refused && woken
+       , unwords [ "closed-got=" ++ show said
+                 , "other-woken=" ++ show woken ] )
+
+descriptorClosed :: IO Verdict
+descriptorClosed
+  | rtsSupportsBoundThreads = throwIO . NotApplicable $
+      "not applicable: the threaded runtime does not notice a closed descriptor"
+  | otherwise = refusedAt 100
+
+descriptorStates :: IO Verdict
+descriptorStates = do
+  (readEnd, writeEnd) <- pipeAt 300
+  writable <- timeout 5000000 (threadWaitWrite writeEnd)
+  ending <- waiting (threadWaitRead readEnd)
+  closeFd writeEnd
+  ended <- ending
+  -- The threaded runtime does not notice a descriptor closed this way, on
+  -- any system.
+  (refused, closed) <-
+    if rtsSupportsBoundThreads
+      then pure (True, "closed=not-tried")
+      else refusedAt 310
+  let woken = maybe False (either (const False) (const True)) ended
+  pure ( writable == Just () && woken && refused
+       , unwords [ "writable=" ++ show (writable == Just ())
+                 , "woken-at-end=" ++ show woken
+                 , closed ] )
+
 -- | Whether a finalizer ran while the program only waited.
 ranWhileIdle :: IO Bool
 ranWhileIdle = do
@@ -331,6 +409,8 @@ checks =
   , ("register-delay", registerDelays)
   , ("fds-small", descriptors 100)
   , ("fds", descriptors 400)
+  , ("fd-closed", descriptorClosed)
+  , ("fd-states", descriptorStates)
   , ("idle-gc", idleGC True)
   , ("no-idle-gc", idleGC False)
   , ("idle-cpu", idleCPU)
