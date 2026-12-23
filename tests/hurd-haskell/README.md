@@ -110,6 +110,21 @@ thread stops.
 `RtsLib.hs` with `rts_libmain.c`: a C program starts the runtime with
 `hs_init` and calls a Haskell shared library from several threads.
 
+`HeapCommit.hs` with `heap_commit.c`: the runtime uses freed heap blocks
+again.  `reuse`: the machine's free memory must not keep falling while the
+heap is filled, freed and filled again.  `race`: other threads map memory
+meanwhile; none of it may land inside the heap, and the program must not die
+with "Unable to commit".
+
+```sh
+./heap-commit reuse
+./heap-commit race 60 +RTS -N2      # seconds
+```
+
+A cross compiler needs GNU Mach's and the Hurd's headers for some of the C
+files here: inside a Guix build it has them, elsewhere name their directory
+in `CROSS_C_INCLUDE_PATH`.
+
 The runner also builds one of the checks with `-prof`, and runs two
 programs that make the runtime's memory calls without Haskell.
 `decommit_check.c`: whether memory the runtime releases leaves the process,

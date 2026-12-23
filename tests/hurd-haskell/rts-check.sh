@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build and run the runtime checks: TickerEintr, RtsChecks, the
 # shared-library program, a profiled build, decommit_check.c,
-# map_fixed_race.c and WaitChurn.
+# map_fixed_race.c, HeapCommit and WaitChurn.
 #
 #   rts-check.sh [GHC]              build and run here
 #   rts-check.sh build GHC OUTDIR   GHC may be a cross compiler
@@ -24,6 +24,7 @@ build() {
     cp "$here/TickerEintr.hs" "$here/RtsChecks.hs" "$here/RtsLib.hs" \
        "$here/rts_checks.c" "$here/rts_libmain.c" "$here/decommit_check.c" \
        "$here/map_fixed_race.c" "$here/WaitChurn.hs" "$here/wait_churn.c" \
+       "$here/HeapCommit.hs" "$here/heap_commit.c" \
        "$out/" || die 'cannot copy sources'
     cp "$here/rts-check.sh" "$out/" || die 'cannot copy the script'
     cd "$out" || die "cannot enter $out"
@@ -38,6 +39,8 @@ build() {
     "$ghc" -no-hs-main -outputdir o-decommit -o decommit decommit_check.c || die 'decommit does not build'
     "$ghc" -no-hs-main -outputdir o-race -o map-fixed-race map_fixed_race.c -optl-pthread \
         || die 'map-fixed-race does not build'
+    "$ghc" -threaded -O2 -fno-omit-yields -rtsopts -outputdir o-heap -o heap-commit \
+        HeapCommit.hs heap_commit.c -optl-pthread || die 'heap-commit does not build'
     "$ghc" -threaded -O2 -fno-omit-yields -rtsopts -outputdir o-churn -o wait-churn \
         WaitChurn.hs wait_churn.c -optl-pthread || die 'wait-churn does not build'
     # profiling needs the compiler's profiling libraries
@@ -136,6 +139,8 @@ run() {
     one 'RTS c partial-release' 60 ./decommit partial
     one 'RTS c recommit' 60 ./decommit recommit
     one 'RTS c map-fixed-race' 60 ./map-fixed-race
+    one 'RTS threaded heap-reuse' 120 ./heap-commit reuse +RTS "-N$caps" -RTS
+    one 'RTS threaded heap-race' 200 ./heap-commit race 60 +RTS "-N$caps" -RTS
     if [ -e no-shared ]; then
         status=1
         echo "RTS threaded shared-library FAIL does not build: $(tail -n 3 shared-build.log | tr '\n' ' ')"

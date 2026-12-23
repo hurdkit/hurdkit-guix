@@ -52,7 +52,10 @@
         ;; Hurd as on Linux.
         (local-file (hurdkit-patch "ghc-cabal-hurd-foreign-libraries.patch"))
         ;; hurdkit-guix's own: the thread id in the eventlog was 0.
-        (local-file (hurdkit-patch "ghc-hurd-thread-id.patch"))))
+        (local-file (hurdkit-patch "ghc-hurd-thread-id.patch"))
+        ;; hurdkit-guix's own: mmap(MAP_FIXED) over a mapping is not atomic
+        ;; on the Hurd, so commit heap memory with mprotect.
+        (local-file (hurdkit-patch "ghc-hurd-commit-mprotect.patch"))))
 
 ;; The cross toolchain for the target: programs named x86_64-pc-gnu-gcc,
 ;; -ld, -ar, -nm, ... on PATH in the build.  Its libc is Hurdkit's glibc,
