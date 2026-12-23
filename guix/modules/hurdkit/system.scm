@@ -103,5 +103,7 @@ runs in the guest."
                    (operating-system-user-services os)))
     (packages
      (cons new-hurd
-           (remove (lambda (package) (eq? package hurd))
+           ;; The module's 'hurd', named in full: in this form a bare 'hurd'
+           ;; is the field above, that is NEW-HURD.
+           (remove (lambda (package) (eq? package (@ (gnu packages hurd) hurd)))
                    (operating-system-packages os))))))
