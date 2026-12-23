@@ -50,6 +50,11 @@ rumpdisk's slot, every other command as goonix builds it."
     (menu-entry
      (inherit (boot-parameters->menu-entry parameters))
      (label "GNU/Hurd with the virtio-blk root disk")
+     ;; An image gives its root file system a UUID instead of the declared
+     ;; label, and GRUB would stop at the label it cannot find until a key is
+     ;; pressed or its time is up.  Without a device it looks for the file of
+     ;; the kernel.
+     (device #f)
      (multiboot-modules (virtio-blk-modules os)))))
 
 (define (hurd-virtio-blk-root-operating-system os)
