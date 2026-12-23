@@ -8,7 +8,14 @@
 -- the shared counter have to be exact; and a thread pinned to capability i
 -- has to run on capability i modulo the number of them.
 --
--- Every thread blocks or yields now and then.
+--   resize       every thread blocks or yields now and then
+--   resize-busy  with a thread on every capability which only allocates, and
+--                fewer changes and steps: each of them waits for time slices
+--
+-- resize-busy hangs, though not on every run, with a runtime in which
+-- setNumCapabilities keeps the ticker off while it waits for a thread of its
+-- own to run: nothing then preempts a thread which never blocks.  GHC 9.10.2
+-- is one; upstream's commit 341ed47492f2, carried in guix/patches, ends it.
 module Main (main) where
 
 import Control.Concurrent
@@ -21,14 +28,14 @@ import Rc
 
 foreign import ccall safe "unistd.h usleep" usleep :: CUInt -> IO CInt
 
--- | Steps until told to stop, at least 200 of them; step n adds the sum of
--- 200 numbers from n + 1 on.
-worker :: TVar Int -> IORef Bool -> Int -> IO (Int, Int)
-worker counter stop kind = go 0 0
+-- | Steps until told to stop, at least so many of them; step n adds the sum
+-- of 200 numbers from n + 1 on.
+worker :: TVar Int -> IORef Bool -> Int -> Int -> IO (Int, Int)
+worker counter stop least kind = go 0 0
   where
     go !n !total = do
       halt <- readIORef stop
-      if halt && n >= 200
+      if halt && n >= least
         then pure (n, total)
         else do
           total' <- evaluate (total + added [n + 1 .. n + 200])
@@ -49,17 +56,17 @@ pinned i = do
   _ <- forkOn i (myThreadId >>= threadCapability >>= putMVar box)
   takeMVar box
 
-resize :: Ctx -> IO String
-resize ctx = do
+resize :: Int -> Int -> Ctx -> IO String
+resize changes least ctx = do
   let set n = unless (mutant ctx) (setNumCapabilities n)
   counter <- newTVarIO 0
   stop <- newIORef False
   boxes <- forM [0 .. 19 :: Int] $ \i -> do
     box <- newEmptyMVar
     let fork = if i < 16 then forkIO else forkOn (i - 16)
-    _ <- fork (worker counter stop (i `mod` 4) >>= putMVar box)
+    _ <- fork (worker counter stop least (i `mod` 4) >>= putMVar box)
     pure box
-  let wanted = take 60 (cycle [1, 2, 3, 4, 3, 2])
+  let wanted = take changes (cycle [1, 2, 3, 4, 3, 2])
   forM_ (zip [1 :: Int ..] wanted) $ \(k, n) -> do
     at ctx ("change " ++ show k ++ " to " ++ show n)
     set n
@@ -82,6 +89,7 @@ resize ctx = do
 
 main :: IO ()
 main = runChecks
-  [ Check "resize" 120 resize
+  [ Check "resize" 120 (resize 60 200)
+  , Check "resize-busy" 60 (busyWhile . resize 18 40)
   ]
   []

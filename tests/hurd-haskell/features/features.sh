@@ -25,6 +25,7 @@ programs='Resize Sparks Gc Async Stm Deadlock Fork Eventlog Reports Affinity'
 table() {
     cat <<'TABLE'
 Resize|resize|-N@|mutant|-N@
+Resize|resize-busy|-N@|mutant|-N@
 Sparks|sparks||mutant|
 Gc|gc-parallel|-N@ -T||-N@ -qg -T
 Gc|gc-threads|-N@ -qn2 -T||-N@ -qg -T
@@ -112,7 +113,9 @@ run() {
     while IFS='|' read -r program check options broken_arg broken_options <&3; do
         selected "$check" || continue
         pass=0 fail=0 skip=0 start=$SECONDS
+        # a hung resize-busy mostly cannot report itself: end it sooner
         limit=$((240 * scale))
+        [ "$check" != resize-busy ] || limit=$((90 * scale))
         for ((i = 0; i < repeat; i++)); do
             said=$(run_one "$limit" "$program" "$check" '' "${options//@/$caps}")
             printf '%s\n' "$said"

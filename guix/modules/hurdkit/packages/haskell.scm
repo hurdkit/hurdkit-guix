@@ -32,6 +32,12 @@
 
 (define %hurd-triplet "x86_64-pc-gnu")
 
+;; Runtime system fixes from GHC upstream (origin headers in the patch
+;; files).  The compiler for the Hurd takes them, and so does the one on
+;; Linux whose results the Hurd's are compared with.
+(define %ghc-rts-patches
+  (list (local-file (hurdkit-patch "ghc-rts-setnumcapabilities-ticker.patch"))))
+
 ;; Debian's three hurd-amd64 patches for GHC 9.10 (origin headers in the
 ;; patch files): getExecutablePath on gnu_HOST_OS, the "gnu" OS encoding,
 ;; and libm link order.
@@ -98,6 +104,21 @@
   (with-parameters ((%current-target-system %hurd-triplet))
     (hurdkit-target-variant ncurses)))
 
+;; goonix's GHC with the runtime system fixes of ghc-for-hurd, for Linux.
+;; Its own test suite is left to goonix's package.
+(define-public ghc-with-rts-fixes
+  (package
+    (inherit ghc-9.10)
+    (name "ghc-with-rts-fixes")
+    (source
+     (origin
+       (inherit (package-source ghc-9.10))
+       (patches (append (origin-patches (package-source ghc-9.10))
+                        %ghc-rts-patches))))
+    (arguments
+     (substitute-keyword-arguments (package-arguments ghc-9.10)
+       ((#:tests? _ #t) #f)))))
+
 (define-public ghc-for-hurd
   (package
     (inherit ghc-9.10)
@@ -109,6 +130,7 @@
        ;; Debian's patches apply to 9.10.3; they must still apply to
        ;; goonix's 9.10.2 (same series).  The goonix cabal patch stays.
        (patches (append (origin-patches (package-source ghc-9.10))
+                        %ghc-rts-patches
                         %ghc-hurd-patches))))
     ;; A native x86_64-linux package (built with no --target).  The
     ;; inherited supported-systems of ghc-9.10 lists linux only.

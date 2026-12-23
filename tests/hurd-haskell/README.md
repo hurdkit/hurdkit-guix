@@ -168,6 +168,14 @@ exact; time limits only guard, and a check which runs into one says
 property broken, in the program or by a runtime option, and then has to say
 `FAIL`.
 
+`resize-busy` changes the number of capabilities while a thread on each only
+allocates.  GHC 9.10.2 as released hangs in it: `setNumCapabilities` stops the
+runtime's ticker, then waits for a thread of its own to run, which nothing
+preempts.  `ghc-for-hurd` and `ghc-with-rts-fixes`, the compiler for Linux
+which its results are compared with, carry GHC's later fix
+(`guix/patches/ghc-rts-setnumcapabilities-ticker.patch`); a compiler without it
+fails this check.
+
 ```sh
 ./features/features.sh GHC                    # build, run, run the broken ones
 ./features/features.sh build GHC OUTDIR
