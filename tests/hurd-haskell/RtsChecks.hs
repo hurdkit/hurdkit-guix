@@ -5,7 +5,8 @@
 -- | Checks of the GHC runtime that GHC's testsuite does not make, the same
 -- source on Linux and GNU/Hurd.  One check per run, named by the argument:
 --
---   spread          a thread on every capability runs at the same time
+--   spread          a thread on every capability runs at the same time (not
+--                   applicable where as many plain threads cannot either)
 --   safe-load       blocking safe calls while every capability is busy
 --   signals         signal handlers run while every capability is busy
 --   timers          thousands of threadDelay timers, none early
@@ -20,8 +21,8 @@
 --   thread-ids      the number the runtime has for an OS thread is its own,
 --                   stays the same and is never 0
 --
--- It prints "RTS <runtime> <check> PASS|FAIL <detail>" and exits non-zero
--- on FAIL.  Build with rts_checks.c and -fno-omit-yields, once with
+-- It prints "RTS <runtime> <check> PASS|FAIL|SKIP <detail>" and exits
+-- non-zero on FAIL.  Build with rts_checks.c and -fno-omit-yields, once with
 -- -threaded and once without.
 module Main (main) where
 
@@ -47,6 +48,9 @@ import System.Timeout
 foreign import ccall safe "rc_spin_barrier"
   spinBarrier :: CInt -> CInt -> CLong -> CInt -> IO CLong
 
+foreign import ccall safe "rc_plain_barrier"
+  plainBarrier :: CInt -> CLong -> CInt -> IO CLong
+
 foreign import ccall safe "rc_sleep_once"
   sleepSafe :: CInt -> CInt -> Ptr CLong -> IO CInt
 
@@ -63,6 +67,12 @@ foreign import ccall unsafe "rc_pinger_result" pingerResult :: IO CInt
 
 -- | A verdict and what was measured.
 type Verdict = (Bool, String)
+
+-- | What a check throws when the machine cannot show what it looks for, as
+-- the check has measured itself.
+newtype NotApplicable = NotApplicable String deriving Show
+
+instance Exception NotApplicable
 
 microseconds :: IO Int
 microseconds = fromIntegral . (`div` 1000) <$> getMonotonicTimeNSec
@@ -96,23 +106,47 @@ spread = do
   caps <- getNumCapabilities
   processors <- getNumProcessors
   let rounds = 2000
+      enough done us = done == rounds && us < 2000000
+      timed act = do
+        start <- microseconds
+        r <- act
+        us <- subtract start <$> microseconds
+        pure (r, us)
+      plain n = timed (plainBarrier n rounds 2000)
+      runtime deadline = timed $ do
+        boxes <- forM [0 .. caps - 1] $ \i -> do
+          box <- newEmptyMVar
+          _ <- forkOn i $
+            spinBarrier (fromIntegral i) (fromIntegral caps) rounds deadline
+              >>= putMVar box
+          pure box
+        minimum <$> mapM takeMVar boxes
+      count done = show done ++ "/" ++ show rounds
   if caps < 2
     then pure (False, "needs -N2 or more, got " ++ show caps)
     else do
-      start <- microseconds
-      boxes <- forM [0 .. caps - 1] $ \i -> do
-        box <- newEmptyMVar
-        _ <- forkOn i $
-          spinBarrier (fromIntegral i) (fromIntegral caps) rounds 10000
-            >>= putMVar box
-        pure box
-      done <- mapM takeMVar boxes
-      us <- subtract start <$> microseconds
-      pure ( all (== rounds) done && us < 2000000
-           , unwords [ "capabilities=" ++ show caps
-                     , "processors=" ++ show processors
-                     , "rounds=" ++ show (minimum done) ++ "/" ++ show rounds
-                     , "us=" ++ show us ] )
+      -- first what as many plain threads can do: with fewer processors than
+      -- threads every turn waits for the kernel to preempt a spinner
+      (done, us) <- plain (fromIntegral caps)
+      when (done < 0) $ fail "cannot start the plain threads"
+      let measured = [ "capabilities=" ++ show caps
+                     , "processors=" ++ show processors ]
+      if enough done us
+        then do
+          (ran, ranUs) <- runtime 10000
+          pure ( enough ran ranUs
+               , unwords (measured ++ [ "rounds=" ++ count ran
+                                      , "us=" ++ show ranUs ]) )
+        else do
+          (two, twoUs) <- if caps == 2 then pure (done, us) else plain 2
+          (ran, ranUs) <- runtime 2000
+          throwIO . NotApplicable . unwords $
+            [ "not applicable:"
+            , if enough two twoUs then "fewer CPUs than capabilities;"
+              else "one CPU;" ]
+            ++ measured
+            ++ [ "plain-threads-rounds=" ++ count done, "us=" ++ show us
+               , "runtime-rounds=" ++ count ran, "us=" ++ show ranUs ]
 
 safeLoad :: IO Verdict
 safeLoad = whileBusy $ do
@@ -313,9 +347,11 @@ main = do
       hPutStrLn stderr ("usage: RtsChecks " ++ unwords (map fst checks))
       exitWith (ExitFailure 2)
   result <- try act
-  let (ok, detail) = case result of
-        Right verdict -> verdict
-        Left (e :: SomeException) -> (False, unwords (lines (show e)))
+  let (word, detail) = case result of
+        Right (ok, measured) -> (if ok then "PASS" else "FAIL", measured)
+        Left (e :: SomeException)
+          | Just (NotApplicable why) <- fromException e -> ("SKIP", why)
+          | otherwise -> ("FAIL", unwords (lines (show e)))
       runtime = if rtsSupportsBoundThreads then "threaded" else "non-threaded"
-  putStrLn (unwords ["RTS", runtime, name, if ok then "PASS" else "FAIL", detail])
-  unless ok (exitWith (ExitFailure 1))
+  putStrLn (unwords ["RTS", runtime, name, word, detail])
+  when (word == "FAIL") (exitWith (ExitFailure 1))

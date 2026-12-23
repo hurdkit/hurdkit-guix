@@ -57,6 +57,46 @@ long rc_spin_barrier(int id, int n, long rounds, int deadline_ms)
   return rounds;
 }
 
+/* The same barrier between n plain threads: what the system can do without
+   the Haskell runtime.  Returns the rounds the slowest thread completed, or
+   -1. */
+struct rc_plain {
+  pthread_t thread;
+  int id, n, deadline_ms;
+  long rounds, done;
+};
+
+static void *rc_plain_thread(void *arg)
+{
+  struct rc_plain *p = arg;
+  p->done = rc_spin_barrier(p->id, p->n, p->rounds, p->deadline_ms);
+  return 0;
+}
+
+long rc_plain_barrier(int n, long rounds, int deadline_ms)
+{
+  struct rc_plain p[64];
+  long done = rounds;
+  if (n > 64)
+    return -1;
+  for (int i = 0; i < n; i++)
+    atomic_store(&rc_round[i], 0);
+  for (int i = 0; i < n; i++) {
+    p[i] = (struct rc_plain) { .id = i, .n = n, .rounds = rounds,
+                               .deadline_ms = deadline_ms };
+    if (pthread_create(&p[i].thread, 0, rc_plain_thread, &p[i]) != 0)
+      return -1;
+  }
+  for (int i = 0; i < n; i++) {
+    pthread_join(p[i].thread, 0);
+    if (p[i].done < done)
+      done = p[i].done;
+  }
+  for (int i = 0; i < n; i++)
+    atomic_store(&rc_round[i], 0);
+  return done;
+}
+
 static void rc_nap(int ms)
 {
   struct timespec req = { ms / 1000, (ms % 1000) * 1000000L };

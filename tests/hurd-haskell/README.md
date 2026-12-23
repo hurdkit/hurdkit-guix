@@ -89,8 +89,9 @@ check that passes on Linux and not on the Hurd is a difference to explain.
 and `poll` must not fail with `EINTR` or return early, whatever thread makes
 them, and the timer tick must still preempt.
 
-`RtsChecks.hs`: a thread on every capability runs at the same time (fails
-on one CPU); safe foreign calls, and signal handlers, while every capability
+`RtsChecks.hs`: a thread on every capability runs at the same time (skipped,
+with the numbers, where as many plain C threads cannot either, as on one
+CPU); safe foreign calls, and signal handlers, while every capability
 is busy; thousands of `threadDelay` and `registerDelay` timers, none early;
 descriptor waits on 400 pipes, which needs descriptors above 256; an idle
 program collects and runs finalizers (`-I0.3`), and does not with `-I0`; a

@@ -8,7 +8,8 @@
 #   rts-check.sh run OUTDIR         on the system the programs are for
 #
 # run prints one verdict line per check and exits non-zero if any check
-# fails, times out or gives no verdict.  RC_CAPS is the number of
+# fails, times out or gives no verdict; a check which measures that it does
+# not apply here says SKIP, and the last line names it.  RC_CAPS is the number of
 # capabilities of the threaded runs (default 2).  READELF names the readelf
 # that lists a cross compiler's shared libraries (default: readelf).
 # RC_CHURN_SECONDS is how long each WaitChurn run lasts (default 20).
@@ -86,6 +87,7 @@ copy_libs() {
 }
 
 status=0
+skipped=
 # one VERDICT-PREFIX SECONDS COMMAND...: run a check; its own verdict lines
 # start with the prefix.
 one() {
@@ -97,6 +99,8 @@ one() {
         status=1
         printf '%s\n' "$out" | grep -q "^$prefix.* FAIL" \
             || echo "$prefix FAIL exit=$rc without a verdict: $*"
+    elif printf '%s\n' "$out" | grep -q "^$prefix SKIP "; then
+        skipped="$skipped ${prefix#RTS }"
     elif ! printf '%s\n' "$out" | grep -q "^$prefix.* PASS"; then
         status=1
         echo "$prefix FAIL no verdict: $*"
@@ -149,7 +153,9 @@ run() {
     else
         one 'RTS threaded shared-library' 60 ./libmain
     fi
-    if [ "$status" = 0 ]; then echo 'RTS-CHECK PASS'; else echo 'RTS-CHECK FAIL'; fi
+    local verdict=PASS
+    [ "$status" = 0 ] || verdict=FAIL
+    echo "RTS-CHECK $verdict${skipped:+, skipped:$skipped}"
     return "$status"
 }
 
