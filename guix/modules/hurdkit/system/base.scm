@@ -25,10 +25,10 @@ compiled by the localedef of that glibc, built for the build machine."
    (transformation (compose on-hurdkit-libc
                             (operating-system-transformation os)))))
 
-(define (operating-system-on-hurdkit os)
-  "Return OS on Hurdkit's parts: its GNU Mach for several processors, its
-Hurd and its glibc, the root disk on virtio-blk and the network card on
-virtio-net.  The guest boots with the disk and the card attached so:
+(define* (operating-system-on-hurdkit os #:key (kernel gnumach-hurdkit-smp))
+  "Return OS on Hurdkit's parts: KERNEL, by default its GNU Mach for several
+processors, its Hurd and its glibc, the root disk on virtio-blk and the network
+card on virtio-net.  The guest boots with the disk and the card attached so:
 GUIX_ROOT_DISK=virtio-blk and GUIX_NIC=virtio for scripts/guix_vm.sh.
 Changes made to the returned operating system are not in the system it
 boots."
@@ -39,5 +39,5 @@ boots."
    (hurd-virtio-net-operating-system
     (operating-system-on-hurdkit-libc
      (operating-system-with-hurd os hurd-hurdkit/hk-libc
-                                 #:kernel gnumach-hurdkit-smp))
+                                 #:kernel kernel))
     #:hurd hurd-hurdkit/hk-libc)))

@@ -248,9 +248,10 @@ guest, `ps -ef` shows every translator from the one Hurd.
 cross gcc built with them, and `hurdkit-target-variant`, which rebuilds a
 package and all that it uses in the guest with that toolchain. A guest gets
 it through `operating-system-on-hurdkit` of `(hurdkit system base)`: the
-operating system it returns has Hurdkit's GNU Mach, Hurd and glibc, its root
-disk on virtio-blk and its network card on virtio-net. Boot such a guest
-with `GUIX_ROOT_DISK=virtio-blk GUIX_NIC=virtio`.
+operating system it returns has Hurdkit's GNU Mach (`gnumach-hurdkit-smp`
+unless `#:kernel` names another), Hurd and glibc, its root disk on virtio-blk
+and its network card on virtio-net. Boot such a guest with
+`GUIX_ROOT_DISK=virtio-blk GUIX_NIC=virtio`.
 
 No build farm has any package of such a guest, so its first build compiles
 the toolchain and every package. A moved pin of glibc, MIG or the GNU Mach
@@ -265,7 +266,8 @@ package would still be built from goonix's glibc.
 
 The released image is `guix/hurd64-hurdkit-release.scm`: the guest of
 `guix/hurd64-release.scm` on Hurdkit's parts (see "Hurdkit's glibc"), with
-a virtio disk and network card. `guix/hurd64-release.scm` is
+the kernel for one processor `gnumach-hurdkit-vm` and a virtio disk and
+network card. `guix/hurd64-release.scm` is
 `guix/hurd64-base.scm`, the guest without a way in, with the login of
 upstream Guix's bare-hurd64 template
 (`gnu/system/examples/bare-hurd64.tmpl` in goonix): root has an empty
