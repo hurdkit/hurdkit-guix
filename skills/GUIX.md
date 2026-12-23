@@ -232,6 +232,10 @@ set to that bound, which `scripts/guix_vm.sh` passes to QEMU as `-smp`
 (`--enable-tickless`) is an option of the same source and is not
 enabled.
 
+`gnumach-hurdkit-vm` is that source with the options of the kernel in
+Hurdkit's own virtual machine image: one processor, tickless idle, and
+neither device drivers nor the debugger in the kernel.
+
 `operating-system-with-hurd` from `(hurdkit system)` replaces the Hurd of a
 system: the boot servers, and also `pfinet`, the console, getty and login,
 whose services otherwise keep starting goonix's default Hurd. In such a

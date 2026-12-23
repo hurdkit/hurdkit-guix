@@ -57,6 +57,20 @@
                ,flags))))
     (synopsis "GNU Mach from Hurdkit's branch, for several processors")))
 
+;; The same source with the options that the Makefile of Hurdkit gives the
+;; kernel of its virtual machine image by default: one processor, tickless
+;; idle, no device drivers in the kernel (the virtio drivers and rumpdisk are
+;; programs) and no kernel debugger.
+(define-public gnumach-hurdkit-vm
+  (package
+    (inherit gnumach-hurdkit)
+    (name "gnumach-hurdkit-vm")
+    (arguments
+     (substitute-keyword-arguments (package-arguments gnumach-hurdkit)
+       ((#:configure-flags _ ''())
+        ''("--enable-tickless" "--enable-device-drivers=none"))))
+    (synopsis "GNU Mach from Hurdkit's branch, as in Hurdkit's image")))
+
 ;; The Hurd servers and libraries.  The local patches adapt this newer
 ;; source to the older rumpkernel and GNU Mach headers that goonix builds
 ;; it against, and give proc and ext2fs MIG client stubs for the RPCs
