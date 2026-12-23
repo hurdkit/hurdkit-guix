@@ -23,6 +23,13 @@ CLIENT="$GATE_BASE/client.scm"
 GATE="$GATE_BASE/work-$NONCE"
 export PATH="/run/current-system/profile/bin:$PATH"
 export GUIX_DAEMON_SOCKET="${GUIX_DAEMON_SOCKET:-/var/guix/daemon-socket/socket}"
+# The locale the session came with, printed below.
+session_locale="LANG=${LANG-unset} LC_ALL=${LC_ALL-unset} GUIX_LOCPATH=${GUIX_LOCPATH-unset}"
+# Run guix in a locale that the guest has.  Without one it prints a hint about
+# locales on stderr.  LC_ALL=C does not prevent that: guix then asks for
+# C.UTF-8 itself and prints the same hint where C.UTF-8 cannot be loaded.
+export GUIX_LOCPATH="${GUIX_LOCPATH:-/run/current-system/locale}"
+export LC_ALL=en_US.utf8
 status=0
 
 # Builders run as the daemon's build users and write their start markers
@@ -134,6 +141,7 @@ wait_sessions() {
 
 section "guest environment (Hurdkit kernel and Hurd)"
 uname -a
+echo "session locale: $session_locale"
 proc_server="$(readlink -f /hurd/proc 2>/dev/null || true)"
 echo "proc server: $proc_server"
 case "$proc_server" in
@@ -173,20 +181,23 @@ if head -c 2 "$svc_cmd" 2>/dev/null | grep -q '^#!'; then
 else
     echo "service program is not a script (no wrapper)"
 fi
-client_version_line="$(timeout 60 guix --version 2>&1 | head -n 1)"
-echo "client: $client_version_line"
+client_version="$(timeout 60 guix --version 2> "$GATE/client-version.err" |
+    sed -n 's/^guix (GNU Guix) //p')"
+echo "client version: ${client_version:-none}"
+[ -n "$client_version" ] ||
+    fail "guix --version printed no version line: $(head -n 1 "$GATE/client-version.err")"
 daemon_version_line="$(timeout 60 "$svc_cmd" --version 2>&1 | head -n 1)"
 echo "daemon --version: $daemon_version_line"
 case "$daemon_version_line" in
     "guix-daemon (GNU Guix) "*) pass "service program answers --version as guix-daemon" ;;
     *) fail "service program did not answer as guix-daemon: $daemon_version_line" ;;
 esac
-client_version="${client_version_line#guix (GNU Guix) }"
 daemon_version="${daemon_version_line#guix-daemon (GNU Guix) }"
-if [ -n "$daemon_version" ] && [ "$daemon_version" != "$client_version" ]; then
+if [ -n "$daemon_version" ] && [ -n "$client_version" ] &&
+    [ "$daemon_version" != "$client_version" ]; then
     pass "daemon version '$daemon_version' differs from the client's '$client_version' (not the C++ daemon)"
 else
-    fail "daemon version '$daemon_version' equals the client's '$client_version': this is not the Haskell daemon (C++ fallback?)"
+    fail "daemon version '$daemon_version' is not shown to differ from the client's '$client_version': this may not be the Haskell daemon (C++ fallback?)"
 fi
 echo "daemon socket: ${GUIX_DAEMON_SOCKET:-/var/guix/daemon-socket/socket}"
 
@@ -205,12 +216,15 @@ fi
 daemon_pid="${idle_pid:-}"
 
 section "gate derivations"
-if client setup "$GATE" "$NONCE" > "$GATE/drvs.sh" 2>&1; then
-    cat "$GATE/drvs.sh"
+# guix writes messages of its own beside the client's assignments: only the
+# assignment lines of its standard output are sourced.
+if client setup "$GATE" "$NONCE" > "$GATE/setup.out" 2> "$GATE/setup.err"; then
+    grep -E "^(GATE|DRV|OUT)_[A-Z_]+='[^']*'\$" "$GATE/setup.out" > "$GATE/drvs.sh"
+    cat "$GATE/setup.err" "$GATE/drvs.sh"
     # shellcheck disable=SC1091
     . "$GATE/drvs.sh"
 else
-    cat "$GATE/drvs.sh"
+    cat "$GATE/setup.out" "$GATE/setup.err"
     fail "could not create the gate derivations"
 fi
 for v in DRV_S OUT_S DRV_X OUT_X DRV_Y OUT_Y DRV_F OUT_F DRV_C OUT_C DRV_H OUT_H; do

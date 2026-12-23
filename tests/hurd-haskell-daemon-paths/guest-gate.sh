@@ -27,6 +27,13 @@ CLIENT="$GATE_BASE/client.scm"
 GATE="$GATE_BASE/work-$NONCE"
 export PATH="/run/current-system/profile/bin:$PATH"
 export GUIX_DAEMON_SOCKET="${GUIX_DAEMON_SOCKET:-/var/guix/daemon-socket/socket}"
+# The locale the session came with, printed below.
+session_locale="LANG=${LANG-unset} LC_ALL=${LC_ALL-unset} GUIX_LOCPATH=${GUIX_LOCPATH-unset}"
+# Run guix in a locale that the guest has.  Without one it prints a hint about
+# locales on stderr.  LC_ALL=C does not prevent that: guix then asks for
+# C.UTF-8 itself and prints the same hint where C.UTF-8 cannot be loaded.
+export GUIX_LOCPATH="${GUIX_LOCPATH:-/run/current-system/locale}"
+export LC_ALL=en_US.utf8
 status=0
 
 mkdir -p "$GATE/home"
@@ -58,6 +65,7 @@ state() {
 
 section "guest environment (Hurdkit kernel and Hurd)"
 uname -a
+echo "session locale: $session_locale"
 proc_server="$(readlink -f /hurd/proc 2>/dev/null || true)"
 echo "proc server: $proc_server"
 case "$proc_server" in
@@ -146,12 +154,15 @@ else
 fi
 
 section "gate derivations"
-if client setup "$GATE" "$NONCE" > "$GATE/drvs.sh" 2>&1; then
-    cat "$GATE/drvs.sh"
+# guix writes messages of its own beside the client's assignments: only the
+# assignment lines of its standard output are sourced.
+if client setup "$GATE" "$NONCE" > "$GATE/setup.out" 2> "$GATE/setup.err"; then
+    grep -E "^(GATE|DRV|OUT)_[A-Z_]+='[^']*'\$" "$GATE/setup.out" > "$GATE/drvs.sh"
+    cat "$GATE/setup.err" "$GATE/drvs.sh"
     # shellcheck disable=SC1091
     . "$GATE/drvs.sh"
 else
-    cat "$GATE/drvs.sh"
+    cat "$GATE/setup.out" "$GATE/setup.err"
     fail "could not create the gate derivations"
 fi
 for v in DRV_TWO OUT_TWO OUT_TWO_DOC DRV_DEP OUT_DEP DRV_DET OUT_DET DRV_NONDET OUT_NONDET DRV_ARCH OUT_ARCH; do

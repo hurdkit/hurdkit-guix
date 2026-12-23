@@ -7,6 +7,9 @@ GATE_BASE="${GATE_BASE:-/tmp/hs-cleanup}"
 export GATE_NONCE="${GATE_NONCE:?GATE_NONCE not set}"
 export PATH="/run/current-system/profile/bin:$PATH"
 export GUIX_DAEMON_SOCKET="${GUIX_DAEMON_SOCKET:-/var/guix/daemon-socket/socket}"
+# As in guest-gate.sh: a locale the guest has, for the guix calls below.
+export GUIX_LOCPATH="${GUIX_LOCPATH:-/run/current-system/locale}"
+export LC_ALL=en_US.utf8
 
 # Prove the transport before any client work.  A missing guest file is a
 # diagnostic setup failure, never a daemon build result.
