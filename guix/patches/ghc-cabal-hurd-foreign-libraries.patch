@@ -1,0 +1,65 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed BSD-3-Clause, like Cabal.
+# Cabal: foreign libraries on the Hurd.  Cabal refuses a foreign library on
+# every system but Linux, macOS and Windows, and names a versioned one only on
+# Linux.  The Hurd builds and loads ELF shared libraries as Linux does, with
+# the same SONAME and version links, so it goes the way of Linux in the
+# configure check, the build and target names, the installed links and the
+# version numbers.
+--- a/libraries/Cabal/Cabal/src/Distribution/Simple/Configure.hs
++++ b/libraries/Cabal/Cabal/src/Distribution/Simple/Configure.hs
+@@ -2631,12 +2631,13 @@
+     goGhcPlatform :: Platform -> Maybe String
+     goGhcPlatform (Platform _ OSX) = goGhcOsx (foreignLibType flib)
+     goGhcPlatform (Platform _ Linux) = goGhcLinux (foreignLibType flib)
++    goGhcPlatform (Platform _ Hurd) = goGhcLinux (foreignLibType flib)
+     goGhcPlatform (Platform I386 Windows) = goGhcWindows (foreignLibType flib)
+     goGhcPlatform (Platform X86_64 Windows) = goGhcWindows (foreignLibType flib)
+     goGhcPlatform _ =
+       unsupported
+         [ "Building foreign libraries is currently only supported on Mac OS, "
+-        , "Linux and Windows"
++        , "Linux, the Hurd and Windows"
+         ]
+ 
+     goGhcOsx :: ForeignLibType -> Maybe String
+--- a/libraries/Cabal/Cabal/src/Distribution/Simple/GHC/Build/Utils.hs
++++ b/libraries/Cabal/Cabal/src/Distribution/Simple/GHC/Build/Utils.hs
+@@ -100,6 +100,7 @@
+     (Windows, ForeignLibNativeShared) -> nm <.> "dll"
+     (Windows, ForeignLibNativeStatic) -> nm <.> "lib"
+     (Linux, ForeignLibNativeShared) -> "lib" ++ nm <.> versionedExt
++    (Hurd, ForeignLibNativeShared) -> "lib" ++ nm <.> versionedExt
+     (_other, ForeignLibNativeShared) ->
+       "lib" ++ nm <.> dllExtension (hostPlatform lbi)
+     (_other, ForeignLibNativeStatic) ->
+@@ -141,8 +142,8 @@
+ flibBuildName lbi flib
+   -- On linux, if a foreign-library has version data, the first digit is used
+   -- to produce the SONAME.
+-  | (os, foreignLibType flib)
+-      == (Linux, ForeignLibNativeShared) =
++  | os == Linux || os == Hurd
++  , foreignLibType flib == ForeignLibNativeShared =
+       let nums = foreignLibVersion flib os
+        in "lib" ++ nm <.> foldl (<.>) "so" (map show (take 1 nums))
+   | otherwise = flibTargetName lbi flib
+--- a/libraries/Cabal/Cabal/src/Distribution/Simple/GHC.hs
++++ b/libraries/Cabal/Cabal/src/Distribution/Simple/GHC.hs
+@@ -788,7 +788,7 @@
+       -- Now install appropriate symlinks if library is versioned
+       let (Platform _ os) = hostPlatform lbi
+       when (not (null (foreignLibVersion flib os))) $ do
+-        when (os /= Linux) $
++        when (os /= Linux && os /= Hurd) $
+           dieWithException verbosity $
+             CantInstallForeignLib
+ #ifndef mingw32_HOST_OS
+--- a/libraries/Cabal/Cabal-syntax/src/Distribution/Types/ForeignLib.hs
++++ b/libraries/Cabal/Cabal-syntax/src/Distribution/Types/ForeignLib.hs
+@@ -194,4 +194,5 @@
+           let (major, minor, build) = libVersionNumber v'
+            in [major, minor, build]
+         Nothing -> []
++foreignLibVersion flib Hurd = foreignLibVersion flib Linux
+ foreignLibVersion _ _ = []

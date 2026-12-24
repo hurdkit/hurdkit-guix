@@ -1,8 +1,9 @@
 #!/bin/sh
 # Does the GHC on this system work?  Compiles and runs hello world and a
 # threaded program with several threads, evaluates in GHCi, builds a small
-# package with Cabal's Setup, and compiles a Template Haskell splice.  Run it
-# inside a guest, as any user, with ghc and a C toolchain on PATH.
+# package with Cabal's Setup, compiles a Template Haskell splice, and builds a
+# foreign library with Cabal for a C program to load.  Run it inside a guest,
+# as any user, with ghc and a C toolchain on PATH.
 #
 # GHC also evaluates, interprets and runs splices with no C toolchain: the
 # steps eval, interpret, threadsi, splicei and float need none.
@@ -114,6 +115,98 @@ main :: IO ()
 main = defaultMain
 HS
 
+# A foreign library of a few lines, versioned so that its SONAME and links are
+# made.  The C program loads it with dlopen, starts the run-time system with
+# four capabilities and is called back from Haskell.
+mkdir flib
+cat >flib/flibdemo.cabal <<'CABAL'
+cabal-version: 3.0
+name: flibdemo
+version: 1
+build-type: Simple
+
+foreign-library flibdemo
+    type: native-shared
+    lib-version-info: 3:0:1
+    other-modules: FlibDemo
+    build-depends: base
+    default-language: Haskell2010
+    ghc-options: -threaded
+CABAL
+cat >flib/FlibDemo.hs <<'HS'
+{-# LANGUAGE ForeignFunctionInterface #-}
+module FlibDemo () where
+
+import Control.Concurrent
+import Control.Monad
+import Foreign.C.Types
+import Foreign.Ptr
+
+type Report = CInt -> IO ()
+
+foreign import ccall "dynamic" callReport :: FunPtr Report -> Report
+
+-- | Sum 1..n in one thread per capability, then report the sum and the number
+-- of capabilities to the caller.
+demo :: CInt -> FunPtr Report -> IO ()
+demo n report = do
+  caps <- getNumCapabilities
+  boxes <- forM [1 .. caps] $ \i -> do
+    box <- newEmptyMVar
+    _ <- forkOn i (putMVar box $! sum [i, i + caps .. fromIntegral n])
+    return box
+  total <- sum <$> mapM takeMVar boxes
+  callReport report (fromIntegral total)
+  callReport report (fromIntegral caps)
+
+foreign export ccall demo :: CInt -> FunPtr Report -> IO ()
+HS
+cat >flib/Setup.hs <<'HS'
+import Distribution.Simple
+
+main :: IO ()
+main = defaultMain
+HS
+cat >flib/load.c <<'C'
+#include <dlfcn.h>
+#include <stdio.h>
+
+typedef void report_fn(int);
+
+static void report(int x) { printf("%d ", x); }
+
+static void *sym(void *library, const char *name)
+{
+    void *p = dlsym(library, name);
+    if (!p)
+        fprintf(stderr, "%s\n", dlerror());
+    return p;
+}
+
+int main(int argc, char **argv)
+{
+    char *args[] = {"load", "+RTS", "-N4", "-RTS", 0};
+    char **arguments = args;
+    int count = 4;
+    void *library = dlopen(argv[1], RTLD_NOW | RTLD_GLOBAL);
+
+    if (!library) {
+        fprintf(stderr, "%s\n", dlerror());
+        return 1;
+    }
+    void (*init)(int *, char ***) = sym(library, "hs_init_with_rtsopts");
+    void (*demo)(int, report_fn *) = sym(library, "demo");
+    void (*done)(void) = sym(library, "hs_exit");
+    if (!init || !demo || !done)
+        return 1;
+    init(&count, &arguments);
+    demo(1000, report);
+    done();
+    puts("done");
+    return 0;
+}
+C
+
 cat >steps <<'SH'
 # expect WANTED COMMAND...: COMMAND prints exactly WANTED
 expect() {
@@ -196,6 +289,22 @@ splice_step() {
     ghc -v1 splice.hs -o splice
     expect 120 ./splice
 }
+
+flib_step() {
+    cd flib
+    ghc -v0 --make Setup.hs -o setup
+    ./setup configure --user --prefix="$HOME/flib-inst" --enable-shared
+    ./setup build
+    ./setup install
+    library=$HOME/flib-inst/lib/libflibdemo.so
+    expect libflibdemo.so.2.1.0 readlink "$library.2"
+    expect libflibdemo.so.2.1.0 readlink "$library"
+    readelf -d "$library.2.1.0" | grep -F 'Library soname: [libflibdemo.so.2]'
+    gcc -Wall -o load load.c -ldl
+    for run in 1 2 3 4 5; do
+        expect '500500 4 done' ./load "$library.2"
+    done
+}
 SH
 
 echo "GHC-CHECK in $dir on $(uname -s) $(uname -r), $(nproc) CPU(s)"
@@ -211,6 +320,7 @@ step threaded threaded_step
 step ghci ghci_step
 step cabal cabal_step
 step splice splice_step
+step flib flib_step
 
 if [ -z "$failed" ]; then
     echo "GHC-CHECK PASS"

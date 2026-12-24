@@ -47,7 +47,10 @@
         (local-file (hurdkit-patch "ghc-madvise-enosys.patch"))
         ;; hurdkit-guix's own: the RTS ticks with a thread, as on Linux;
         ;; glibc's timer_create refuses CLOCK_MONOTONIC.
-        (local-file (hurdkit-patch "ghc-hurd-pthread-ticker.patch"))))
+        (local-file (hurdkit-patch "ghc-hurd-pthread-ticker.patch"))
+        ;; hurdkit-guix's own: Cabal builds foreign libraries on the
+        ;; Hurd as on Linux.
+        (local-file (hurdkit-patch "ghc-cabal-hurd-foreign-libraries.patch"))))
 
 ;; The cross toolchain for the target: programs named x86_64-pc-gnu-gcc,
 ;; -ld, -ar, -nm, ... on PATH in the build.  Its libc is Hurdkit's glibc,
