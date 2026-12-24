@@ -35,9 +35,21 @@ for program in $daemon $probe; do
     for dir in $(grep -aoE '/gnu/store/[0-9a-z]{32}-[^/:]+/lib' "$program" | sort -u); do
         [ -e "$dir/libc.so.0.3" ] && [ "$dir" != "$lib" ] && other="$other $dir"
     done
-    grep -aqF "$lib/ld" "$program" || other="$other (interpreter not in $lib)"
-    resolved=$("$ld" --list "$program" | libc_lines)
-    case $resolved in *"=> $lib/libc.so.0.3"*) ;; *) other="$other ($resolved)" ;; esac
+    # "ld.so --list PROGRAM" is killed, without a message, on the Haskell
+    # daemon, a large program linked at a fixed address.  The loader lists it
+    # when the program is started as usual, so ask that way.  Only for a program
+    # which names this loader: any other would run.
+    if grep -aqF "$lib/ld" "$program"; then
+        listed=$(LD_TRACE_LOADED_OBJECTS=1 "$program" 2>&1)
+        rc=$?
+        resolved=$(printf '%s\n' "$listed" | libc_lines)
+        case $resolved in
+            *"=> $lib/libc.so.0.3"*) ;;
+            *) other="$other (status $rc: ${resolved:-$listed})" ;;
+        esac
+    else
+        other="$other (interpreter not in $lib)"
+    fi
     if [ -z "$other" ]; then
         pass "$program uses the libc in the store"
     else
@@ -47,8 +59,16 @@ done
 checked=0
 for program in $(ps -eo args= | awk '$1 ~ /^\// {print $1}' | sort -u); do
     [ "$(head -c 4 "$program" 2>/dev/null)" = "$(printf '\177ELF')" ] || continue
+    # The daemon was listed above.
+    [ "$program" != "$daemon" ] || continue
+    listed=$("$ld" --list "$program" 2>&1)
+    rc=$?
+    if [ "$rc" -ge 128 ]; then
+        fail "$program: the loader was killed listing it (status $rc) $listed"
+        continue
+    fi
     # A statically linked program has nothing to list.
-    listed=$("$ld" --list "$program" 2>/dev/null) || continue
+    [ "$rc" = 0 ] || continue
     checked=$((checked + 1))
     bad=$(printf '%s\n' "$listed" | libc_lines | grep -vF "=> $lib/libc.so.0.3")
     [ -z "$bad" ] || fail "$program loads $bad"
