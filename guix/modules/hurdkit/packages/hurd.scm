@@ -11,8 +11,8 @@
 ;; Both come from the "hurdkit" branch of Hurdkit's copy of the project.
 ;; Guix needs fixed commits and hashes: these two are pins of this module
 ;; alone, moved forward by hand (commit and base32 hash together).
-(define %gnumach-hurdkit-commit "a9439ee0015af5cbc3fc390160eb6066208ff967")
-(define %hurd-hurdkit-commit "cd48233f13a1499e0771c666cf7db4d70f041569")
+(define %gnumach-hurdkit-commit "5d42fa3b27bc43bb6b10754c7544978dc82ebf63")
+(define %hurd-hurdkit-commit "cba3c3024599405cfd29d1859e57f1b5722a8b04")
 
 (define-public gnumach-hurdkit
   (package
@@ -27,7 +27,7 @@
              (commit %gnumach-hurdkit-commit)))
        (file-name (git-file-name "gnumach-hurdkit" version))
        (sha256
-        (base32 "1lfb6s3p2j40469zpxgqblmy2icgd30pq9skn4lwl4xxwcah6clj"))
+        (base32 "01msl3yb54b5qzhy8ybd0mg4phdknhxap7ibjg1jqsavx2vdvpii"))
        ;; This branch already has the upstream i386_set_ldt ACC_CALL_GATE
        ;; fix (4859d6ef), which Guix also applies as a patch; drop that one
        ;; backport only and keep the other inherited patches.
@@ -90,7 +90,7 @@
              (commit %hurd-hurdkit-commit)))
        (file-name (git-file-name "hurd-hurdkit" version))
        (sha256
-        (base32 "147zqgik9kcmsv858icjwp4m7p4rg6y67rlc7i7d0pqyspanhx9j"))
+        (base32 "0i8bizkcyg1aqwk4yf9wic5d1n4c9piqfddx9cmjw6n994sjvz69"))
        (patches
         (append (search-patches "hurd-refcounts-assert.patch")
                 (map hurdkit-patch
