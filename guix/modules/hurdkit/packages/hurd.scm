@@ -39,11 +39,10 @@
     (synopsis "GNU Mach from Hurdkit's branch, at a pinned commit")))
 
 ;; The same source built for several processors. The number is a
-;; compile-time upper bound; Hurdkit's own harness builds and boots this
-;; kernel with as many processors as the bound, and so do our guests
-;; (GUIX_CPUS in the Makefile). Tickless idle (--enable-tickless) is an
+;; compile-time upper bound: a guest can be started with fewer processors
+;; (GUIX_CPUS in the Makefile).  Tickless idle (--enable-tickless) is an
 ;; option of the same source and is left off.
-(define %gnumach-smp-cpus 2)
+(define %gnumach-smp-cpus 4)
 
 (define-public gnumach-hurdkit-smp
   (package
