@@ -73,3 +73,61 @@ that in the check's FAIL line). Raising the limit with `vm-limit-launcher`
 lets the same runs pass. A kernel that makes the limit opt-in removes that
 pressure; the strict policy is there to confirm that improvement holds,
 not to require an old failure.
+
+# Runtime checks against Linux
+
+The same programs run natively on Linux and, cross-built, on GNU/Hurd; a
+check that passes on Linux and not on the Hurd is a difference to explain.
+
+```sh
+./rts-check.sh                      # build with ghc and run here
+./rts-check.sh build GHC OUTDIR     # GHC may be the cross compiler
+./rts-check.sh run OUTDIR           # on the system the programs are for
+```
+
+`TickerEintr.hs`: unsafe and safe foreign calls that sleep in `nanosleep`
+and `poll` must not fail with `EINTR` or return early, whatever thread makes
+them, and the timer tick must still preempt.
+
+`RtsChecks.hs`: a thread on every capability runs at the same time (fails
+on one CPU); safe foreign calls, and signal handlers, while every capability
+is busy; thousands of `threadDelay` and `registerDelay` timers, none early;
+descriptor waits on 400 pipes, which needs descriptors above 256; an idle
+program collects and runs finalizers (`-I0.3`), and does not with `-I0`; a
+program that only waits takes little processor time.
+
+`WaitChurn.hs`, for as long as asked: bound and unbound threads that block on
+each other through MVars, STM and safe foreign calls, while large objects
+are allocated and collected and memory is mapped and unmapped.  A thread
+outside the runtime reports progress and ends the run when some kind of
+thread stops.
+
+```sh
+./wait-churn 600 +RTS -N4           # seconds; a second number: MiB held
+```
+
+`RtsLib.hs` with `rts_libmain.c`: a C program starts the runtime with
+`hs_init` and calls a Haskell shared library from several threads.
+
+The runner also builds one of the checks with `-prof`, and runs two
+programs that make the runtime's memory calls without Haskell.
+`decommit_check.c`: whether memory the runtime releases leaves the process,
+and whether releasing or committing again part of a region gives the old
+pages back to the machine.
+`map_fixed_race.c`: whether committing part of a reserved range with
+`mmap(MAP_FIXED)` leaves a hole that another thread's mapping can take.
+
+Without `-threaded` there are no `forkOS`, `registerDelay` or idle
+collection, and a foreign call stops every Haskell thread; those parts are
+left out of the non-threaded runs.
+
+`lib-suites.sh` builds and runs the test programs of the `unix` and `process`
+libraries from the compiler's source release, without cabal; `shim/` holds
+the few tasty functions they use.  `unix`'s `Test.hsc` is left out, as it
+needs tasty-quickcheck; the modules it runs that have their own entry point
+are built alone.
+
+```sh
+./lib-suites.sh build GHC ghc-9.10.2/libraries OUTDIR
+./lib-suites.sh run OUTDIR          # on the system the programs are for
+```

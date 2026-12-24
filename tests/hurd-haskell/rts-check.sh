@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# Build and run the runtime checks: TickerEintr, RtsChecks, the
+# shared-library program, a profiled build, decommit_check.c,
+# map_fixed_race.c and WaitChurn.
+#
+#   rts-check.sh [GHC]              build and run here
+#   rts-check.sh build GHC OUTDIR   GHC may be a cross compiler
+#   rts-check.sh run OUTDIR         on the system the programs are for
+#
+# run prints one verdict line per check and exits non-zero if any check
+# fails, times out or gives no verdict.  RC_CAPS is the number of
+# capabilities of the threaded runs (default 2).  READELF names the readelf
+# that lists a cross compiler's shared libraries (default: readelf).
+# RC_CHURN_SECONDS is how long each WaitChurn run lasts (default 20).
+set -uo pipefail
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+die() { echo "rts-check: $*" >&2; exit 2; }
+
+build() {
+    local ghc=$1 out=$2 variant flag
+    mkdir -p "$out" || die "cannot create $out"
+    out=$(CDPATH= cd -- "$out" && pwd)
+    cp "$here/TickerEintr.hs" "$here/RtsChecks.hs" "$here/RtsLib.hs" \
+       "$here/rts_checks.c" "$here/rts_libmain.c" "$here/decommit_check.c" \
+       "$here/map_fixed_race.c" "$here/WaitChurn.hs" "$here/wait_churn.c" \
+       "$out/" || die 'cannot copy sources'
+    cp "$here/rts-check.sh" "$out/" || die 'cannot copy the script'
+    cd "$out" || die "cannot enter $out"
+    for variant in threaded single; do
+        flag=()
+        [ "$variant" = threaded ] && flag=(-threaded)
+        "$ghc" ${flag[@]+"${flag[@]}"} -O2 -fno-omit-yields -rtsopts -outputdir "o-ticker-$variant" \
+            -o "ticker-$variant" TickerEintr.hs rts_checks.c -optl-pthread || die "ticker-$variant does not build"
+        "$ghc" ${flag[@]+"${flag[@]}"} -O2 -fno-omit-yields -rtsopts -outputdir "o-rts-$variant" \
+            -o "rts-$variant" RtsChecks.hs rts_checks.c -optl-pthread || die "rts-$variant does not build"
+    done
+    "$ghc" -no-hs-main -outputdir o-decommit -o decommit decommit_check.c || die 'decommit does not build'
+    "$ghc" -no-hs-main -outputdir o-race -o map-fixed-race map_fixed_race.c -optl-pthread \
+        || die 'map-fixed-race does not build'
+    "$ghc" -threaded -O2 -fno-omit-yields -rtsopts -outputdir o-churn -o wait-churn \
+        WaitChurn.hs wait_churn.c -optl-pthread || die 'wait-churn does not build'
+    # profiling needs the compiler's profiling libraries
+    rm -f no-profiling
+    "$ghc" -prof -fprof-auto -threaded -O2 -fno-omit-yields -rtsopts -outputdir o-prof \
+        -o rts-prof RtsChecks.hs rts_checks.c -optl-pthread > prof-build.log 2>&1 || : > no-profiling
+    rm -f no-shared
+    { "$ghc" -threaded -dynamic -shared -fPIC -flink-rts -O2 -outputdir o-lib -stubdir stubs \
+          -o librtslib.so RtsLib.hs \
+      && "$ghc" -threaded -dynamic -no-hs-main -O2 -outputdir o-main -Istubs -optc-Istubs \
+          -o libmain rts_libmain.c -L. -lrtslib -optl-pthread '-optl-Wl,-rpath,$ORIGIN' \
+      && copy_libs "$ghc" "$out"
+    } > shared-build.log 2>&1 || : > no-shared
+}
+
+# A cross compiler's shared libraries are not on the target: copy those the
+# shared-library program needs, except the C library's own.
+copy_libs() {
+    local ghc=$1 out=$2 ghcpkg readelf=${READELF:-readelf} cc dirs name d
+    [ "$("$ghc" --info | sed -n 's/.*("cross compiling","\([A-Z]*\)").*/\1/p')" = YES ] || return 0
+    ghcpkg=${ghc%ghc}ghc-pkg
+    [ -x "$ghcpkg" ] || { echo "rts-check: no ghc-pkg beside $ghc" >&2; return 1; }
+    cc=$("$ghc" --info | sed -n 's/.*("C compiler command","\([^"]*\)").*/\1/p')
+    dirs=$("$ghcpkg" field '*' dynamic-library-dirs,library-dirs --simple-output | tr ' ' '\n' | sort -u)
+    # the C compiler's own runtime library
+    dirs="$dirs $(dirname "$("$cc" -print-file-name=libgcc_s.so.1)")"
+    mkdir -p "$out/lib"
+    local -a queue=("$out/libmain" "$out/librtslib.so")
+    local i=0
+    while [ "$i" -lt "${#queue[@]}" ]; do
+        for name in $("$readelf" -d "${queue[$i]}" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do
+            case $name in
+                libc.so*|libm.so*|libdl.so*|librt.so*|libpthread.so*|ld*.so*|libmachuser.so*|libhurduser.so*|librtslib.so) continue ;;
+            esac
+            [ -e "$out/lib/$name" ] && continue
+            for d in $dirs; do
+                [ -e "$d/$name" ] && { cp -L "$d/$name" "$out/lib/$name"; queue+=("$out/lib/$name"); break; }
+            done
+            [ -e "$out/lib/$name" ] || { echo "rts-check: $name not found" >&2; return 1; }
+        done
+        i=$((i + 1))
+    done
+}
+
+status=0
+# one VERDICT-PREFIX SECONDS COMMAND...: run a check; its own verdict lines
+# start with the prefix.
+one() {
+    local prefix=$1 limit=$2 out rc=0
+    shift 2
+    out=$(timeout --kill-after=5 "$limit" "$@" 2>&1) || rc=$?
+    printf '%s\n' "$out"
+    if [ "$rc" != 0 ]; then
+        status=1
+        printf '%s\n' "$out" | grep -q "^$prefix.* FAIL" \
+            || echo "$prefix FAIL exit=$rc without a verdict: $*"
+    elif ! printf '%s\n' "$out" | grep -q "^$prefix.* PASS"; then
+        status=1
+        echo "$prefix FAIL no verdict: $*"
+    fi
+}
+
+run() {
+    local out=$1 caps=${RC_CAPS:-2} variant check
+    cd "$out" || die "cannot enter $out"
+    one 'TICKER-ALL' 120 ./ticker-threaded
+    one 'TICKER-ALL' 120 ./ticker-threaded +RTS "-N$caps" -RTS
+    one 'TICKER-ALL' 120 ./ticker-single
+    for check in spread safe-load signals timers register-delay fds-small fds idle-cpu; do
+        one "RTS threaded $check" 60 ./rts-threaded "$check" +RTS "-N$caps" -RTS
+    done
+    one 'RTS threaded idle-gc' 60 ./rts-threaded idle-gc +RTS "-N$caps" -I0.3 -RTS
+    one 'RTS threaded no-idle-gc' 60 ./rts-threaded no-idle-gc +RTS "-N$caps" -I0 -RTS
+    for check in safe-load signals timers fds-small fds idle-cpu; do
+        one "RTS non-threaded $check" 60 ./rts-single "$check"
+    done
+    local churn=${RC_CHURN_SECONDS:-20} n
+    for n in 2 4; do
+        one 'RTS threaded wait-churn' $((churn + 100)) ./wait-churn "$churn" +RTS "-N$n" -RTS
+    done
+    if [ -e no-profiling ]; then
+        status=1
+        echo 'RTS threaded profiled FAIL does not build (prof-build.log)'
+    else
+        rm -f rts-prof.prof
+        if timeout --kill-after=5 60 ./rts-prof timers +RTS "-N$caps" -p -ports-prof -RTS > prof-run.log 2>&1 \
+            && [ -s rts-prof.prof ]; then
+            echo 'RTS threaded profiled PASS'
+        else
+            status=1
+            echo "RTS threaded profiled FAIL $(tail -n 1 prof-run.log)"
+        fi
+    fi
+    one 'RTS c memory-return' 60 ./decommit
+    one 'RTS c partial-release' 60 ./decommit partial
+    one 'RTS c recommit' 60 ./decommit recommit
+    one 'RTS c map-fixed-race' 60 ./map-fixed-race
+    if [ -e no-shared ]; then
+        status=1
+        echo "RTS threaded shared-library FAIL does not build: $(tail -n 3 shared-build.log | tr '\n' ' ')"
+    elif [ -d lib ]; then
+        one 'RTS threaded shared-library' 60 env "LD_LIBRARY_PATH=$PWD/lib" ./libmain +RTS "-N$caps" -RTS
+    else
+        one 'RTS threaded shared-library' 60 ./libmain
+    fi
+    if [ "$status" = 0 ]; then echo 'RTS-CHECK PASS'; else echo 'RTS-CHECK FAIL'; fi
+    return "$status"
+}
+
+case ${1:-} in
+    build) [ $# = 3 ] || die 'usage: rts-check.sh build GHC OUTDIR'; build "$2" "$3" ;;
+    run) [ $# = 2 ] || die 'usage: rts-check.sh run OUTDIR'; run "$2" ;;
+    *)
+        work=$(mktemp -d "${TMPDIR:-/tmp}/rts-check.XXXXXX") || die 'no work directory'
+        trap 'rm -rf "$work"' EXIT
+        (build "${1:-ghc}" "$work") || exit 2
+        run "$work"
+        ;;
+esac

@@ -1,0 +1,281 @@
+{-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE ForeignFunctionInterface #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+
+-- | Checks of the GHC runtime that GHC's testsuite does not make, the same
+-- source on Linux and GNU/Hurd.  One check per run, named by the argument:
+--
+--   spread          a thread on every capability runs at the same time
+--   safe-load       blocking safe calls while every capability is busy
+--   signals         signal handlers run while every capability is busy
+--   timers          thousands of threadDelay timers, none early
+--   register-delay  thousands of registerDelay timers (threaded runtime)
+--   fds-small       descriptor waits on 100 pipes
+--   fds             descriptor waits on 400 pipes, past descriptor 256
+--   idle-gc         an idle program collects and runs finalizers
+--                   (threaded runtime, run with +RTS -I0.3)
+--   no-idle-gc      it does not with +RTS -I0, so idle-gc measures the
+--                   idle collection
+--   idle-cpu        a program that only waits takes little processor time
+--
+-- It prints "RTS <runtime> <check> PASS|FAIL <detail>" and exits non-zero
+-- on FAIL.  Build with rts_checks.c and -fno-omit-yields, once with
+-- -threaded and once without.
+module Main (main) where
+
+import Control.Concurrent
+import Control.Concurrent.STM
+import Control.Exception
+import Control.Monad
+import Data.IORef
+import Data.Word (Word8)
+import Foreign hiding (void)
+import Foreign.C
+import GHC.Clock (getMonotonicTimeNSec)
+import GHC.Conc (getNumProcessors)
+import System.Environment
+import System.Exit
+import System.IO
+import System.Posix.IO
+import System.Posix.Signals
+import System.Posix.Types (Fd)
+import System.Timeout
+
+foreign import ccall safe "rc_spin_barrier"
+  spinBarrier :: CInt -> CInt -> CLong -> CInt -> IO CLong
+
+foreign import ccall safe "rc_sleep_once"
+  sleepSafe :: CInt -> CInt -> Ptr CLong -> IO CInt
+
+foreign import ccall unsafe "rc_cpu_us" cpuMicros :: IO CLong
+foreign import ccall unsafe "rc_set_flag" setFlag :: IO ()
+foreign import ccall safe "rc_wait_flag" waitFlag :: CInt -> IO CInt
+foreign import ccall unsafe "rc_ack" ack :: IO ()
+foreign import ccall unsafe "rc_start_pinger"
+  startPinger :: CInt -> CInt -> CInt -> IO CInt
+foreign import ccall unsafe "rc_pinger_result" pingerResult :: IO CInt
+
+-- | A verdict and what was measured.
+type Verdict = (Bool, String)
+
+microseconds :: IO Int
+microseconds = fromIntegral . (`div` 1000) <$> getMonotonicTimeNSec
+
+-- | Run the actions in threads of their own and collect the results.
+together :: [IO a] -> IO [a]
+together actions = do
+  boxes <- forM actions $ \act -> do
+    box <- newEmptyMVar
+    _ <- forkIO (try act >>= putMVar box)
+    pure box
+  forM boxes $ takeMVar >=> either (\(e :: SomeException) -> throwIO e) pure
+
+-- | Keep twice as many threads allocating as there are capabilities while
+-- the action runs.
+whileBusy :: IO a -> IO a
+whileBusy act = do
+  caps <- getNumCapabilities
+  let spin !n = do
+        cell <- newIORef (n :: Int)
+        readIORef cell >>= spin . (+ 1)
+  -- bracket's acquire is masked and a fork inherits that: unmask, or
+  -- killThread waits for ever for a thread that never blocks.
+  let busy = forkIOWithUnmask $ \unmask -> unmask (spin 0)
+  bracket (replicateM (2 * caps) busy)
+          (mapM_ killThread)
+          (const act)
+
+spread :: IO Verdict
+spread = do
+  caps <- getNumCapabilities
+  processors <- getNumProcessors
+  let rounds = 2000
+  if caps < 2
+    then pure (False, "needs -N2 or more, got " ++ show caps)
+    else do
+      start <- microseconds
+      boxes <- forM [0 .. caps - 1] $ \i -> do
+        box <- newEmptyMVar
+        _ <- forkOn i $
+          spinBarrier (fromIntegral i) (fromIntegral caps) rounds 10000
+            >>= putMVar box
+        pure box
+      done <- mapM takeMVar boxes
+      us <- subtract start <$> microseconds
+      pure ( all (== rounds) done && us < 2000000
+           , unwords [ "capabilities=" ++ show caps
+                     , "processors=" ++ show processors
+                     , "rounds=" ++ show (minimum done) ++ "/" ++ show rounds
+                     , "us=" ++ show us ] )
+
+safeLoad :: IO Verdict
+safeLoad = whileBusy $ do
+  let callers = 8
+      calls = 10
+  worst <- fmap maximum . together . replicate callers . alloca $ \out ->
+    fmap maximum . replicateM calls $ do
+      start <- microseconds
+      _ <- sleepSafe 0 20 out
+      subtract start <$> microseconds
+  -- A call that only ends when another Haskell thread has run.  Without
+  -- -threaded a foreign call stops every Haskell thread, on any system.
+  flagged <-
+    if rtsSupportsBoundThreads
+      then do
+        box <- newEmptyMVar
+        _ <- forkIO (waitFlag 5000 >>= putMVar box)
+        threadDelay 100000
+        setFlag
+        (== 1) <$> takeMVar box
+      else pure True
+  pure ( worst < 1000000 && flagged
+       , unwords [ "worst-20ms-call-us=" ++ show worst
+                 , "waiting-call="
+                     ++ if not rtsSupportsBoundThreads then "not-threaded"
+                        else if flagged then "woken" else "stuck" ] )
+
+signals :: IO Verdict
+signals = whileBusy $ do
+  let count = 50
+  _ <- installHandler sigUSR1 (Catch ack) Nothing
+  err <- startPinger sigUSR1 count 2000
+  unless (err == 0) $ fail ("pthread_create: " ++ show err)
+  let wait = do
+        r <- pingerResult
+        if r < 0 then threadDelay 10000 >> wait else pure r
+  start <- microseconds
+  answered <- wait
+  us <- subtract start <$> microseconds
+  pure ( answered == count
+       , "handled=" ++ show answered ++ "/" ++ show count ++ " us=" ++ show us )
+
+-- | How late each of n timers fired, in microseconds; negative is early.
+lateness :: Int -> (Int -> IO ()) -> IO Verdict
+lateness n wait = do
+  lates <- together
+    [ do let us = 1000 * (1 + (i * 37) `mod` 1000)
+         start <- microseconds
+         wait us
+         end <- microseconds
+         pure (end - start - us)
+    | i <- [0 .. n - 1] ]
+  let early = length (filter (< 0) lates)
+  pure ( early == 0 && maximum lates < 2000000
+       , unwords [ "timers=" ++ show n, "early=" ++ show early
+                 , "earliest-us=" ++ show (minimum lates)
+                 , "latest-us=" ++ show (maximum lates) ] )
+
+timers :: IO Verdict
+timers = lateness 5000 threadDelay
+
+registerDelays :: IO Verdict
+registerDelays = lateness 2000 $ \us -> do
+  expired <- registerDelay us
+  atomically $ readTVar expired >>= check
+
+descriptors :: Int -> IO Verdict
+descriptors n = do
+  pipes <- replicateM n createPipe
+  woken <- newIORef (0 :: Int)
+  boxes <- forM (zip [0 ..] pipes) $ \(i :: Int, (readEnd, _)) -> do
+    box <- newEmptyMVar
+    _ <- forkIO $ do
+      r <- try . alloca $ \buf -> do
+        threadWaitRead readEnd
+        got <- fdReadBuf readEnd buf 1
+        byte <- peek buf
+        unless (got == 1 && byte == fromIntegral i) $
+          fail ("pipe " ++ show i ++ ": wrong byte")
+        atomicModifyIORef' woken (\k -> (k + 1, ()))
+      putMVar box (r :: Either SomeException ())
+    pure box
+  -- let every thread reach its wait, then wake them out of order
+  threadDelay 100000
+  let writeEnds = map snd pipes
+  forM_ [0 .. n - 1] $ \k -> do
+    let i = (k * 7919) `mod` n
+    put (writeEnds !! i) (fromIntegral i)
+  results <- timeout 10000000 (mapM takeMVar boxes)
+  count <- readIORef woken
+  let failures = maybe [] (\rs -> [show e | Left e <- rs]) results
+  pure ( count == n
+       , unwords $ [ "pipes=" ++ show n
+                   , "highest-fd=" ++ show (maximum writeEnds)
+                   , "woken=" ++ show count ]
+                   ++ take 1 failures )
+  where
+    put :: Fd -> Word8 -> IO ()
+    put fd byte = with byte $ \buf -> void (fdWriteBuf fd buf 1)
+
+-- | Whether a finalizer ran while the program only waited.
+ranWhileIdle :: IO Bool
+ranWhileIdle = do
+  ran <- newEmptyMVar
+  dropped ran
+  threadDelay 2000000
+  maybe False (const True) <$> tryReadMVar ran
+
+dropped :: MVar () -> IO ()
+dropped ran = do
+  cell <- newIORef (0 :: Int)
+  _ <- mkWeakIORef cell (putMVar ran ())
+  modifyIORef' cell (+ 1)
+{-# NOINLINE dropped #-}
+
+idleGC :: Bool -> IO Verdict
+idleGC expected = do
+  ran <- ranWhileIdle
+  pure (ran == expected, "finalizer-ran-while-idle=" ++ show ran)
+
+-- | Processor time of the whole process over ten seconds of waiting.  A
+-- timer thread that spins between ticks shows here; the bound is a
+-- twentieth of one processor.
+idleCPU :: IO Verdict
+idleCPU = do
+  let seconds = 10
+  -- the counter must see a busy half second, or a quiet result means nothing
+  start <- microseconds
+  c0 <- cpuMicros
+  let burn = do
+        now <- microseconds
+        when (now - start < 500000) burn
+  burn
+  busy <- subtract c0 <$> cpuMicros
+  before <- cpuMicros
+  threadDelay (seconds * 1000000)
+  used <- subtract before <$> cpuMicros
+  pure ( busy >= 200000 && used < 500000
+       , unwords [ "cpu-ms=" ++ show (used `div` 1000)
+                 , "waiting-s=" ++ show seconds
+                 , "cpu-ms-of-500ms-busy=" ++ show (busy `div` 1000) ] )
+
+checks :: [(String, IO Verdict)]
+checks =
+  [ ("spread", spread)
+  , ("safe-load", safeLoad)
+  , ("signals", signals)
+  , ("timers", timers)
+  , ("register-delay", registerDelays)
+  , ("fds-small", descriptors 100)
+  , ("fds", descriptors 400)
+  , ("idle-gc", idleGC True)
+  , ("no-idle-gc", idleGC False)
+  , ("idle-cpu", idleCPU)
+  ]
+
+main :: IO ()
+main = do
+  hSetBuffering stdout LineBuffering
+  args <- getArgs
+  (name, act) <- case args of
+    [name] | Just act <- lookup name checks -> pure (name, act)
+    _ -> do
+      hPutStrLn stderr ("usage: RtsChecks " ++ unwords (map fst checks))
+      exitWith (ExitFailure 2)
+  result <- try act
+  let (ok, detail) = case result of
+        Right verdict -> verdict
+        Left (e :: SomeException) -> (False, unwords (lines (show e)))
+      runtime = if rtsSupportsBoundThreads then "threaded" else "non-threaded"
+  putStrLn (unwords ["RTS", runtime, name, if ok then "PASS" else "FAIL", detail])
+  unless ok (exitWith (ExitFailure 1))
