@@ -15,11 +15,17 @@ lib=${libcs%/libc.so.0.3}
 ld=$(ls "$lib"/ld*.so* | head -n 1)
 pass "one libc in the store: $lib"
 
+# The lines of "ld.so --list" about libc itself.  Other libraries' names end
+# the same way, libshouldbeinlibc's for one.
+libc_lines() { awk '$1 == "libc.so.0.3" || $1 ~ /\/libc\.so\.0\.3$/'; }
+
 # The programs name no other libc: the interpreter and RUNPATH are store
 # references in the file, and ld.so resolves the rest.  procfs's maps names
 # no files on the Hurd.
-# The daemon may start on the first connection.
-$sys/guix gc --list-roots > /dev/null 2>&1 || fail 'the daemon does not answer'
+# The daemon may start on the first connection, so ask what only it can
+# answer: listing the roots reads them without connecting.
+$sys/guix gc --references /run/current-system > /dev/null 2>&1 ||
+    fail 'the daemon does not answer'
 daemon=$(ps -eo args= | awk '$1 ~ /\/bin\/guix-daemon$/ && $1 ~ /haskell/ {print $1; exit}')
 probe=$(readlink -f $sys/HurdProbe)
 [ -n "$daemon" ] || fail "no Haskell daemon process: $(ps -eo args= | grep guix-daemon)"
@@ -30,7 +36,7 @@ for program in $daemon $probe; do
         [ -e "$dir/libc.so.0.3" ] && [ "$dir" != "$lib" ] && other="$other $dir"
     done
     grep -aqF "$lib/ld" "$program" || other="$other (interpreter not in $lib)"
-    resolved=$("$ld" --list "$program" | grep -F 'libc.so.0.3')
+    resolved=$("$ld" --list "$program" | libc_lines)
     case $resolved in *"=> $lib/libc.so.0.3"*) ;; *) other="$other ($resolved)" ;; esac
     if [ -z "$other" ]; then
         pass "$program uses the libc in the store"
@@ -44,7 +50,7 @@ for program in $(ps -eo args= | awk '$1 ~ /^\// {print $1}' | sort -u); do
     # A statically linked program has nothing to list.
     listed=$("$ld" --list "$program" 2>/dev/null) || continue
     checked=$((checked + 1))
-    bad=$(printf '%s\n' "$listed" | grep -F 'libc.so.0.3' | grep -vF "=> $lib/libc.so.0.3")
+    bad=$(printf '%s\n' "$listed" | libc_lines | grep -vF "=> $lib/libc.so.0.3")
     [ -z "$bad" ] || fail "$program loads $bad"
 done
 [ "$checked" -gt 0 ] && pass "$checked running programs resolve that libc only" ||
