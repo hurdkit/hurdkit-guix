@@ -1,0 +1,31 @@
+# hurdkit-guix's own: GHCi and Template Haskell on GNU/Hurd.
+#
+# hadrian decides whether a compiler gets an interpreter from a list of
+# operating systems that lacks the Hurd, although the RTS linker and the
+# dynamic loading path already cover it (gnu_HOST_OS).  Debian enables the
+# interpreter for every platform (debian/patches/hadrian-enable-interpreter);
+# this adds only the Hurd.  The bindist's own test matches "gnu" today
+# merely as a substring of "kfreebsdgnu"; name it.
+#
+--- a/hadrian/src/Oracles/Setting.hs
++++ b/hadrian/src/Oracles/Setting.hs
+@@ -198,7 +198,7 @@
+ ghcWithInterpreter = do
+     goodOs <- anyTargetOs [ OSMinGW32, OSLinux, OSSolaris2 -- TODO "cygwin32"?,
+                           , OSFreeBSD, OSDragonFly, OSNetBSD, OSOpenBSD
+-                          , OSDarwin, OSKFreeBSD ]
++                          , OSDarwin, OSKFreeBSD, OSHurd ]
+     goodArch <- (||) <$>
+                 anyTargetArch [ ArchX86, ArchX86_64, ArchPPC
+                               , ArchAArch64, ArchS390X
+--- a/hadrian/bindist/config.mk.in
++++ b/hadrian/bindist/config.mk.in
+@@ -152,7 +152,7 @@
+ 
+ # Whether to include GHCi in the compiler.  Depends on whether the RTS linker
+ # has support for this OS/ARCH combination.
+-OsSupportsGHCi=$(strip $(patsubst $(TargetOS_CPP), YES, $(findstring $(TargetOS_CPP), mingw32 linux solaris2 freebsd dragonfly netbsd openbsd darwin kfreebsdgnu)))
++OsSupportsGHCi=$(strip $(patsubst $(TargetOS_CPP), YES, $(findstring $(TargetOS_CPP), mingw32 linux solaris2 freebsd dragonfly netbsd openbsd darwin kfreebsdgnu gnu)))
+ ArchSupportsGHCi=$(strip $(patsubst $(TargetArch_CPP), YES, $(findstring $(TargetArch_CPP), i386 x86_64 powerpc powerpc64 powerpc64le sparc sparc64 arm aarch64)))
+ 
+ ifeq "$(OsSupportsGHCi)$(ArchSupportsGHCi)" "YESYES"

@@ -1,0 +1,221 @@
+#!/bin/sh
+# Does the GHC on this system work?  Compiles and runs hello world and a
+# threaded program with several threads, evaluates in GHCi, builds a small
+# package with Cabal's Setup, and compiles a Template Haskell splice.  Run it
+# inside a guest, as any user, with ghc and a C toolchain on PATH.
+#
+# GHC also evaluates, interprets and runs splices with no C toolchain: the
+# steps eval, interpret, threadsi, splicei and float need none.
+#
+# Every step runs even after another has failed.  Exit status 0 if all pass.
+# GHC_CHECK_STEPS, if set, names the steps to run.
+dir=$(mktemp -d /tmp/ghc-check.XXXXXX) || exit 2
+cd "$dir" || exit 2
+export HOME="$dir" LANG=C.UTF-8 LC_ALL=C.UTF-8
+failed=
+limit=${GHC_CHECK_LIMIT:-900}
+
+# step NAME FUNCTION: run FUNCTION in a shell of its own, under a time limit
+step() {
+    name=$1
+    case " ${GHC_CHECK_STEPS:-$name} " in
+        *" $name "*) ;;
+        *) return 0 ;;
+    esac
+    start=$(date +%s)
+    timeout --kill-after=10 "$limit" sh -c ". ./steps; set -e; $2" >"$name.log" 2>&1
+    rc=$?
+    took=$(($(date +%s) - start))
+    if [ "$rc" = 0 ]; then
+        echo "ok   $name (${took} s)"
+    else
+        echo "FAIL $name (status $rc, ${took} s)"
+        failed="$failed $name"
+    fi
+    tail -n 25 "$name.log" | sed 's/^/     /'
+}
+
+cat >hello.hs <<'HS'
+main :: IO ()
+main = putStrLn "hello"
+HS
+
+# 200 light threads, then 8 bound threads which all sit in a safe foreign
+# call at once
+cat >threads.hs <<'HS'
+import Control.Concurrent
+import Control.Monad
+import Foreign.C.Types
+
+foreign import ccall safe "unistd.h usleep" c_usleep :: CUInt -> IO CInt
+
+main :: IO ()
+main = do
+  unless rtsSupportsBoundThreads $ error "not the threaded run-time system"
+  caps <- getNumCapabilities
+  results <- newChan
+  forM_ [1 .. 200 :: Int] $ \i -> forkIO $ writeChan results (sum [1 .. i])
+  total <- sum <$> replicateM 200 (readChan results)
+  dones <- forM [1 .. 8 :: Int] $ \i -> do
+    done <- newEmptyMVar
+    _ <- forkOS $ c_usleep 200000 >> putMVar done i
+    pure done
+  ids <- mapM takeMVar dones
+  putStrLn $ unwords
+    ["capabilities", show caps, "total", show total, "bound", show (sum ids)]
+HS
+
+cat >splice.hs <<'HS'
+{-# LANGUAGE TemplateHaskell #-}
+import Language.Haskell.TH
+
+main :: IO ()
+main = print $(litE (integerL (product [1 .. 5])))
+HS
+
+mkdir -p small/src small/app
+cat >small/small.cabal <<'CABAL'
+cabal-version: 2.4
+name: small
+version: 1
+build-type: Simple
+
+library
+  exposed-modules: Small
+  build-depends: base, containers
+  hs-source-dirs: src
+  default-language: Haskell2010
+
+executable small
+  main-is: Main.hs
+  hs-source-dirs: app
+  build-depends: base, small
+  ghc-options: -threaded
+  default-language: Haskell2010
+CABAL
+cat >small/src/Small.hs <<'HS'
+module Small (answer) where
+
+import qualified Data.Map as Map
+
+answer :: Int
+answer = sum (Map.elems (Map.fromList [(k, k) | k <- [1 .. 10]]))
+HS
+cat >small/app/Main.hs <<'HS'
+import Small
+
+main :: IO ()
+main = print answer
+HS
+cat >small/Setup.hs <<'HS'
+import Distribution.Simple
+
+main :: IO ()
+main = defaultMain
+HS
+
+cat >steps <<'SH'
+# expect WANTED COMMAND...: COMMAND prints exactly WANTED
+expect() {
+    wanted=$1
+    shift
+    got=$("$@")
+    printf '%s\n' "$got"
+    [ "$got" = "$wanted" ] || { echo "wanted: $wanted"; return 1; }
+}
+
+version_step() {
+    ghc --version
+    ghc --info | grep -E 'interpreter|cross compiling|RTS ways|C compiler command'
+}
+
+# the C toolchain alone, so that its faults are not taken for GHC's
+cc_step() {
+    gcc --version | head -n 1
+    printf '#include <stdio.h>\nint main(void) { puts("c"); return 0; }\n' >c.c
+    gcc c.c -o c -lpthread
+    expect c ./c
+}
+
+hello_step() {
+    ghc -v1 hello.hs -o hello
+    expect hello ./hello
+}
+
+threaded_step() {
+    ghc -v0 -threaded -rtsopts threads.hs -o threads
+    for run in 1 2 3 4 5 6 7 8 9 10; do
+        expect 'capabilities 4 total 1353400 bound 36' ./threads +RTS -N4 -RTS
+    done
+}
+
+ghci_step() {
+    echo 'product [1 .. 10 :: Integer]' >ghci.in
+    expect 3628800 sh -c 'ghci -v0 -ignore-dot-ghci <ghci.in'
+}
+
+eval_step() {
+    expect 3628800 ghc -e 'product [1 .. 10 :: Integer]'
+    expect '[(1,2)]' ghc -e 'import qualified Data.Map as M' \
+        -e 'M.toList (M.fromList [(1, 2)])'
+}
+
+interpret_step() {
+    expect hello runghc hello.hs
+}
+
+# the threaded program in the interpreter, whose run-time system is GHC's own
+threadsi_step() {
+    for run in 1 2 3; do
+        expect 'capabilities 4 total 1353400 bound 36' \
+            ghc -v0 -ignore-dot-ghci -e main threads.hs +RTS -N4 -RTS
+    done
+}
+
+splicei_step() {
+    expect 120 runghc splice.hs
+}
+
+# Floating point over many timer signals; every partial sum is exact.
+float_step() {
+    for run in 1 2 3 4 5; do
+        expect 5.0000005e13 ghc -e 'sum (map fromIntegral [1 .. 10000000 :: Int]) :: Double'
+    done
+}
+
+cabal_step() {
+    cd small
+    ghc -v0 --make Setup.hs -o setup
+    ./setup configure --user --prefix="$HOME/inst"
+    ./setup build
+    ./setup install
+    expect 55 "$HOME/inst/bin/small"
+}
+
+splice_step() {
+    ghc -v1 splice.hs -o splice
+    expect 120 ./splice
+}
+SH
+
+echo "GHC-CHECK in $dir on $(uname -s) $(uname -r), $(nproc) CPU(s)"
+step version version_step
+step eval eval_step
+step interpret interpret_step
+step threadsi threadsi_step
+step splicei splicei_step
+step float float_step
+step cc cc_step
+step hello hello_step
+step threaded threaded_step
+step ghci ghci_step
+step cabal cabal_step
+step splice splice_step
+
+if [ -z "$failed" ]; then
+    echo "GHC-CHECK PASS"
+    rm -rf "${dir:?}"
+else
+    echo "GHC-CHECK FAIL:$failed"
+    exit 1
+fi

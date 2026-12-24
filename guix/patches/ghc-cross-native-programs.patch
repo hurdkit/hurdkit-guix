@@ -1,0 +1,106 @@
+# hurdkit-guix's own: build a compiler that runs on the cross target.
+#
+# Cross compiling, hadrian builds the target's libraries with the stage 0
+# cross compiler and then copies the stage 0 programs next to them, so the
+# result is a cross compiler.  With this patch the stage 1 programs are
+# built by the same cross compiler instead, and the bindist holds a native
+# compiler for the target (with ghc-iserv, runghc and hpc; documentation is
+# still left out).  GHC.Platform.Host follows: from stage 1 on it names the
+# target, as the generated platform strings already do.  The bindist's
+# package database is then cached by the stage 0 ghc-pkg, the stage 1 one
+# not running on the build machine.
+#
+# Upstream hadrian has no such mode in GHC 9.10.
+#
+--- a/hadrian/src/Rules/Program.hs
++++ b/hadrian/src/Rules/Program.hs
+@@ -8,7 +8,6 @@
+ import Base
+ import Context
+ import Expression hiding (stage, way)
+-import Oracles.Flag
+ import Oracles.ModuleFiles
+ import Oracles.Setting (topDirectory)
+ import Packages
+@@ -97,13 +96,9 @@
+   -- so we use pkgRegisteredLibraryFile instead.
+   registerPackages =<< contextDependencies ctx
+ 
+-  cross <- flag CrossCompiling
+-  -- For cross compiler, copy @stage0/bin/<pgm>@ to @stage1/bin/@.
+-  case (cross, stage) of
+-    (True, s) | s > stage0InTree -> do
+-        srcDir <- buildRoot <&> (-/- (stageString stage0InTree -/- "bin"))
+-        copyFile (srcDir -/- takeFileName bin) bin
+-    _ -> buildBinary rs bin ctx
++  -- Also when cross compiling: the stage 1 programs are built with the
++  -- stage 0 cross compiler, so they run on the target.
++  buildBinary rs bin ctx
+ 
+ buildBinary :: [(Resource, Int)] -> FilePath -> Context -> Action ()
+ buildBinary rs bin context@Context {..} = do
+--- a/hadrian/src/Settings/Default.hs
++++ b/hadrian/src/Settings/Default.hs
+@@ -162,11 +162,12 @@
+         , xhtml
+         , if winTarget then win32 else unix
+         ]
+-      , when (not cross)
+-        [ haddock
+-        , hpcBin
++      , [ hpcBin
+         , iserv
+         , runGhc
++        ]
++      , when (not cross)
++        [ haddock
+         , ghcToolchainBin
+         ]
+       , when (winTarget && not cross)
+--- a/hadrian/src/Rules/BinaryDist.hs
++++ b/hadrian/src/Rules/BinaryDist.hs
+@@ -160,7 +160,7 @@
+         all_pkgs <- stagePackages Stage1
+         (lib_targets, bin_targets) <- partitionEithers <$> mapM pkgTarget all_pkgs
+         cross <- flag CrossCompiling
+-        iserv_targets <- if cross then pure [] else iservBins
++        iserv_targets <- iservBins
+ 
+         let lib_exe_targets = (lib_targets ++ (map (\(_, p) -> p) (bin_targets ++ iserv_targets)))
+ 
+@@ -237,7 +237,17 @@
+         -- N.B. the ghc-pkg executable may be prefixed with a target triple
+         -- (c.f. #20267).
+         ghcPkgName <- programName (vanillaContext Stage1 ghcPkg)
+-        cmd_ (bindistFilesDir -/- "bin" -/- ghcPkgName) ["recache"]
++        if cross
++          -- The stage 1 ghc-pkg runs on the target: use the stage 0 one,
++          -- of the same version.
++          then do
++            hostGhcPkg <- programPath (vanillaContext stage0InTree ghcPkg)
++            need [hostGhcPkg]
++            cmd_ hostGhcPkg
++              [ "--global-package-db"
++              , bindistFilesDir -/- "lib" -/- "package.conf.d"
++              , "recache" ]
++          else cmd_ (bindistFilesDir -/- "bin" -/- ghcPkgName) ["recache"]
+ 
+ 
+ 
+--- a/hadrian/src/Rules/Generate.hs
++++ b/hadrian/src/Rules/Generate.hs
+@@ -570,8 +570,12 @@
+ generatePlatformHostHs :: Expr String
+ generatePlatformHostHs = do
+     trackGenerateHs
+-    cHostPlatformArch <- queryHost (archOS_arch . tgtArchOs)
+-    cHostPlatformOS   <- queryHost (archOS_OS . tgtArchOs)
++    stage <- getStage
++    let chooseSetting x y = case stage of { Stage0 {} -> x; _ -> y }
++    cHostPlatformArch <- chooseSetting (queryHost (archOS_arch . tgtArchOs))
++                                       (queryTarget (archOS_arch . tgtArchOs))
++    cHostPlatformOS   <- chooseSetting (queryHost (archOS_OS . tgtArchOs))
++                                       (queryTarget (archOS_OS . tgtArchOs))
+     return $ unlines
+         [ "module GHC.Platform.Host where"
+         , ""
