@@ -38,6 +38,8 @@ export GUIX_SSH_PORT="${GUIX_SSH_PORT:-2232}"
 export GUIX_OS="${GUIX_OS:-$ROOT/guix/hurd64-haskell-probe.scm}"
 LAUNCHER_LIMIT="${HASKELL_PROBE_LAUNCHER_LIMIT:-8G}"
 POLICY="${HASKELL_PROBE_POLICY:-stock}"
+# shellcheck source=scripts/haskell_guest.sh
+source "$ROOT/scripts/haskell_guest.sh"
 case "$POLICY" in
     stock|hurdkit) ;;
     *) echo "haskell_probe_check: HASKELL_PROBE_POLICY is stock or hurdkit, not '$POLICY'" >&2
@@ -60,6 +62,7 @@ trap stop_guest EXIT
 guix_vm image || exit 1
 guix_vm start || exit 1
 started=1
+check_guest_devices || exit 1
 
 echo "# guest policy: $POLICY (explicit, not inferred from observed limits)"
 

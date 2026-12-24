@@ -1,0 +1,71 @@
+# Run as root in a guest on the base: one libc, and its locales.
+set -u
+status=0
+fail() { echo "FAIL: $*"; status=1; }
+pass() { echo "PASS: $*"; }
+sys=/run/current-system/profile/bin
+
+# One libc in the store, so in the guest's closure.
+libcs=$(ls -d /gnu/store/*/lib/libc.so.0.3 2>/dev/null)
+if [ "$(printf '%s\n' "$libcs" | grep -c .)" != 1 ]; then
+    fail "libc.so.0.3 found in: $(echo $libcs)"
+    exit 1
+fi
+lib=${libcs%/libc.so.0.3}
+ld=$(ls "$lib"/ld*.so* | head -n 1)
+pass "one libc in the store: $lib"
+
+# The programs name no other libc: the interpreter and RUNPATH are store
+# references in the file, and ld.so resolves the rest.  procfs's maps names
+# no files on the Hurd.
+# The daemon may start on the first connection.
+$sys/guix gc --list-roots > /dev/null 2>&1 || fail 'the daemon does not answer'
+daemon=$(ps -eo args= | awk '$1 ~ /\/bin\/guix-daemon$/ && $1 ~ /haskell/ {print $1; exit}')
+probe=$(readlink -f $sys/HurdProbe)
+[ -n "$daemon" ] || fail "no Haskell daemon process: $(ps -eo args= | grep guix-daemon)"
+for program in $daemon $probe; do
+    [ -x "$program" ] || { fail "no program $program"; continue; }
+    other=
+    for dir in $(grep -aoE '/gnu/store/[0-9a-z]{32}-[^/:]+/lib' "$program" | sort -u); do
+        [ -e "$dir/libc.so.0.3" ] && [ "$dir" != "$lib" ] && other="$other $dir"
+    done
+    grep -aqF "$lib/ld" "$program" || other="$other (interpreter not in $lib)"
+    resolved=$("$ld" --list "$program" | grep -F 'libc.so.0.3')
+    case $resolved in *"=> $lib/libc.so.0.3"*) ;; *) other="$other ($resolved)" ;; esac
+    if [ -z "$other" ]; then
+        pass "$program uses the libc in the store"
+    else
+        fail "$program uses another libc:$other"
+    fi
+done
+checked=0
+for program in $(ps -eo args= | awk '$1 ~ /^\// {print $1}' | sort -u); do
+    [ "$(head -c 4 "$program" 2>/dev/null)" = "$(printf '\177ELF')" ] || continue
+    # A statically linked program has nothing to list.
+    listed=$("$ld" --list "$program" 2>/dev/null) || continue
+    checked=$((checked + 1))
+    bad=$(printf '%s\n' "$listed" | grep -F 'libc.so.0.3' | grep -vF "=> $lib/libc.so.0.3")
+    [ -z "$bad" ] || fail "$program loads $bad"
+done
+[ "$checked" -gt 0 ] && pass "$checked running programs resolve that libc only" ||
+    fail "no running program was listed"
+
+# Locales: compiled for this libc, found by default and through GUIX_LOCPATH.
+version=$("$lib/../bin/locale" --version | sed -n '1s/.* //p')
+listed=$(unset LOCPATH GUIX_LOCPATH; "$lib/../bin/locale" -a)
+echo "locale -a: $(echo $listed)"
+case " $(echo $listed) " in
+    *" fr_FR.utf8 "*) pass "locale -a lists fr_FR.utf8" ;;
+    *) fail "locale -a lists no fr_FR.utf8" ;;
+esac
+month=$(unset LOCPATH GUIX_LOCPATH; LC_ALL=fr_FR.utf8 $sys/date -u -d @0 +%B)
+[ "$month" = janvier ] && pass "date in fr_FR.utf8: $month" ||
+    fail "date in fr_FR.utf8: $month"
+rm -rf /tmp/base-locales
+mkdir -p "/tmp/base-locales/$version"
+ln -s "/run/current-system/locale/$version/fr_FR.utf8" "/tmp/base-locales/$version/xx_XX.utf8"
+month=$(unset LOCPATH; GUIX_LOCPATH=/tmp/base-locales LC_ALL=xx_XX.utf8 $sys/date -u -d @0 +%B)
+[ "$month" = janvier ] && pass "GUIX_LOCPATH is honoured (libc $version)" ||
+    fail "GUIX_LOCPATH is ignored (libc $version): $month"
+rm -rf /tmp/base-locales
+exit "$status"
