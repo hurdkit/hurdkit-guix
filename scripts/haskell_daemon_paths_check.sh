@@ -24,6 +24,8 @@ export GUIX_DIR="${GUIX_DIR:-$ROOT/img/guix-hs-paths}"
 export GUIX_SSH_PORT="${GUIX_SSH_PORT:-2235}"
 export GUIX_OS="${GUIX_OS:-$ROOT/guix/hurd64-haskell-direct.scm}"
 export GUIX_CPUS="${GUIX_CPUS:-2}"
+# shellcheck source=scripts/haskell_guest.sh
+source "$ROOT/scripts/haskell_guest.sh"
 GUEST_TIMEOUT="${HASKELL_PATHS_GUEST_TIMEOUT:-2700}"
 FIXTURES="$ROOT/tests/hurd-haskell-daemon-paths"
 GUEST_BASE=/tmp/hs-paths
@@ -47,6 +49,7 @@ fi
 guix_vm image || exit 1
 guix_vm start || exit 1
 started=1
+check_guest_devices || exit 1
 
 # Ship the client and the guest half of the gate.
 tar -C "$FIXTURES" -cf - client.scm guest-gate.sh |

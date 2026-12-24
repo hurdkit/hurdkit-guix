@@ -1,13 +1,13 @@
-;; guix/hurd64-haskell-daemon.scm on Hurdkit's GNU Mach and Hurd
-;; (hurd-hurdkit, gnumach-hurdkit-smp) instead of goonix's.  The guest's
-;; guix-daemon is the same Haskell daemon service.  The kernel is built
-;; for two processors: boot with GUIX_CPUS=2.  Build it in its own
-;; directory:
+;; guix/hurd64-haskell-daemon.scm on Hurdkit's parts (hurdkit system base):
+;; its GNU Mach, Hurd and glibc, virtio-blk and virtio-net.  The guest's
+;; guix-daemon is the same Haskell daemon service.  The kernel is built for
+;; two processors: boot with GUIX_CPUS=2, and with the virtio disk and card.
+;; Build it in its own directory:
 ;;   GUIX_DIR=$PWD/img/guix-hs-daemon GUIX_SSH_PORT=2233 GUIX_CPUS=2 \
+;;     GUIX_ROOT_DISK=virtio-blk GUIX_NIC=virtio \
 ;;     GUIX_OS=$PWD/guix/hurd64-haskell-daemon-hurdkit.scm \
 ;;     bash scripts/guix_vm.sh image
-(use-modules (hurdkit packages hurd)
-             (hurdkit system))
+;; scripts/haskell_daemon_check.sh sets the two virtio variables itself.
+(use-modules (hurdkit system base))
 
-(operating-system-with-hurd (load "hurd64-haskell-daemon.scm") hurd-hurdkit
-                            #:kernel gnumach-hurdkit-smp)
+(operating-system-on-hurdkit (load "hurd64-haskell-daemon.scm"))
