@@ -40,15 +40,15 @@
 ;; servers the guest runs.  The hashes are nar hashes of the git archives
 ;; (guix hash -S nar -x).
 (define %mig-hurdkit-commit "baae7623a174f6007ad731f1698b8ed46a503d6b")
-(define %glibc-hurdkit-commit "9ce24d9c370fdf7a13ece76a5764fbd0be6db35f")
+(define %glibc-hurdkit-commit "f561647b710585c007fe18f0ac440f5d4a7ac08a")
 (define %glibc-hurdkit-hash
-  "0r6l5cgkf7wb87yryhdzva0sga8jr5b36wss6afxys169aizjf3n")
+  "1rky24vsyax6dr1h2x85c9y83h279y055kcx2q2ab7px0kaqf0j8")
 
 ;; The GNU Mach headers have a pin of their own, apart from the kernel's: a
 ;; new kernel then does not rebuild the toolchain and all that is built with
 ;; it.  Move it when the installed headers or the .defs change;
 ;; tests/gnumach-headers.t fails then.
-(define %gnumach-headers-commit "5d42fa3b27bc43bb6b10754c7544978dc82ebf63")
+(define %gnumach-headers-commit "53523ade63aa6a87dc96b2c018654e6b2682a62e")
 
 (define gnumach-hurdkit-headers
   (package
@@ -63,7 +63,7 @@
              (commit %gnumach-headers-commit)))
        (file-name (git-file-name "gnumach-hurdkit" version))
        (sha256
-        (base32 "01msl3yb54b5qzhy8ybd0mg4phdknhxap7ibjg1jqsavx2vdvpii"))
+        (base32 "02n4fkrc8j0mj43rkbprs4kfw2y8qd0fh77vcy8f77h1g50jf5nl"))
        ;; The kernel's patches do not all apply to a headers-only build;
        ;; take those of the stock headers.
        (patches (origin-patches (package-source gnumach-headers)))))
