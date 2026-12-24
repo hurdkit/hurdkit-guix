@@ -1,7 +1,8 @@
-/* A C program that starts the Haskell runtime with hs_init, calls into a
-   Haskell shared library from several of its own threads at once, and stops
-   it again. */
-#include <HsFFI.h>
+/* A C program that starts the Haskell runtime, calls into a Haskell shared
+   library from several of its own threads at once, and stops it again.  It
+   allows all runtime options: with hs_init, +RTS -N above the number of
+   processors is refused, and the check also has to run on one. */
+#include <Rts.h>
 #include <pthread.h>
 #include <stdio.h>
 
@@ -25,7 +26,9 @@ int main(int argc, char **argv)
   long good = 0;
   int created = 0;
 
-  hs_init(&argc, &argv);
+  RtsConfig config = defaultRtsConfig;
+  config.rts_opts_enabled = RtsOptsAll;
+  hs_init_ghc(&argc, &argv, config);
   for (; created < THREADS; created++)
     if (pthread_create(&threads[created], 0, caller, 0) != 0)
       break;

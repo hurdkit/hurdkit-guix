@@ -154,7 +154,7 @@ run() {
     elif [ -d lib ]; then
         one 'RTS threaded shared-library' 60 env "LD_LIBRARY_PATH=$PWD/lib" ./libmain +RTS "-N$caps" -RTS
     else
-        one 'RTS threaded shared-library' 60 ./libmain
+        one 'RTS threaded shared-library' 60 ./libmain +RTS "-N$caps" -RTS
     fi
     local verdict=PASS
     [ "$status" = 0 ] || verdict=FAIL
