@@ -101,9 +101,20 @@ runs in the guest."
     (essential-services (hurd-default-essential-services this-operating-system))
     (services (map (lambda (svc) (service-with-hurd svc new-hurd))
                    (operating-system-user-services os)))
+    ;; NEW-HURD takes the old one's place in the list: the profile takes a
+    ;; file which several packages have from the first of them, and 'halt' and
+    ;; 'reboot' must stay the Shepherd's, which %base-packages/hurd puts before
+    ;; the Hurd for this.  The Hurd's ask the startup server at once, and no
+    ;; service is stopped.
     (packages
-     (cons new-hurd
-           ;; The module's 'hurd', named in full: in this form a bare 'hurd'
-           ;; is the field above, that is NEW-HURD.
-           (remove (lambda (package) (eq? package (@ (gnu packages hurd) hurd)))
-                   (operating-system-packages os))))))
+     (let* ((declared (operating-system-packages os))
+            ;; The module's 'hurd', named in full: in this form a bare 'hurd'
+            ;; is the field above, that is NEW-HURD.
+            (old? (lambda (package)
+                    (or (eq? package (@ (gnu packages hurd) hurd))
+                        (eq? package (operating-system-hurd os))))))
+       (if (any old? declared)
+           (map (lambda (package)
+                  (if (old? package) new-hurd package))
+                declared)
+           (append declared (list new-hurd)))))))

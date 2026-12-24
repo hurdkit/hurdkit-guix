@@ -76,6 +76,16 @@ done
 [ "$checked" -gt 0 ] && pass "$checked running programs resolve that libc only" ||
     fail "no running program was listed"
 
+# halt and reboot are the Shepherd's, which stops the services first.  The
+# Hurd's ask the startup server at once.
+for name in halt reboot; do
+    target=$(readlink -f "$(command -v $name)")
+    case $target in
+        /gnu/store/*-shepherd-*/sbin/$name) pass "$name is the Shepherd's" ;;
+        *) fail "$name is $target, not the Shepherd's" ;;
+    esac
+done
+
 # Locales: compiled for this libc, found by default and through GUIX_LOCPATH.
 version=$("$lib/../bin/locale" --version | sed -n '1s/.* //p')
 listed=$(unset LOCPATH GUIX_LOCPATH; "$lib/../bin/locale" -a)
