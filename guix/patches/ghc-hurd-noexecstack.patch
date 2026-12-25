@@ -1,0 +1,93 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed GPL-3.0-or-later, like GHC itself.
+# Every program linked for the Hurd got an executable stack (GNU_STACK
+# RWE): an object without .note.GNU-stack makes GNU ld ask for one.  In the
+# installed libraries those were the runtime's NativeAmd64Asm.o and the
+# unix64.o and win64.o of the libffi GHC carries (libCffi), whose assembly
+# writes the note for Linux only (and, in libffi's later versions, FreeBSD).
+# Both now go by the object format and the toolchain, not by a list of
+# systems: the runtime's assembly files write the note for any ELF target (a
+# linker which does not read it ignores the section), and hadrian builds
+# libffi with -Wa,--noexecstack where the target's assembler takes the note.
+#
+Index: ghc-9.10.2/rts and hadrian
+===================================================================
+--- a/hadrian/src/Rules/Libffi.hs
++++ b/hadrian/src/Rules/Libffi.hs
+@@ -13,6 +13,8 @@
+ import Target
+ import Utilities
+ import GHC.Toolchain (targetPlatformTriple)
++import qualified GHC.Toolchain as Toolchain
++import Hadrian.Oracles.TextFile (queryTargetTarget)
+ 
+ {- Note [Libffi indicating inputs]
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+@@ -134,12 +136,16 @@
+                [ cArgs
+                , getStagedCCFlags ]
+     ldFlags <- interpretInContext context ldArgs
++    -- libffi's assembly says that it needs no executable stack on Linux and
++    -- FreeBSD only; where the linker reads that mark, give it to every object.
++    nonexec <- queryTargetTarget Toolchain.tgtSupportsGnuNonexecStack
++    let stackFlag = [ "-Wa,--noexecstack" | nonexec ]
+     sequence [ builderEnvironment "CC" $ Cc CompileC stage
+              , builderEnvironment "CXX" $ Cc CompileC stage
+              , builderEnvironment "AR" (Ar Unpack stage)
+              , builderEnvironment "NM" Nm
+              , builderEnvironment "RANLIB" Ranlib
+-             , return . AddEnv  "CFLAGS" $ unwords  cFlags ++ " -w"
++             , return . AddEnv  "CFLAGS" $ unwords (cFlags ++ stackFlag) ++ " -w"
+              , return . AddEnv "LDFLAGS" $ unwords ldFlags ++ " -w" ]
+ 
+ -- Need the libffi archive and `trackAllow` all files in the build directory.
+--- a/rts/adjustor/NativeAmd64Asm.S
++++ b/rts/adjustor/NativeAmd64Asm.S
+@@ -113,6 +113,6 @@
+     ret
+ 
+ /* mark stack as nonexecutable */
+-#if defined(__linux__) && defined(__ELF__)
++#if defined(__ELF__)
+ .section .note.GNU-stack,"",@progbits
+ #endif
+--- a/rts/adjustor/NativeAmd64MingwAsm.S
++++ b/rts/adjustor/NativeAmd64MingwAsm.S
+@@ -135,6 +135,6 @@
+     ret
+ 
+ /* mark stack as nonexecutable */
+-#if defined(__linux__) && defined(__ELF__)
++#if defined(__ELF__)
+ .section .note.GNU-stack,"",@progbits
+ #endif
+--- a/rts/adjustor/Nativei386Asm.S
++++ b/rts/adjustor/Nativei386Asm.S
+@@ -52,6 +52,6 @@
+     ret
+ 
+ /* mark stack as nonexecutable */
+-#if defined(__linux__) && defined(__ELF__)
++#if defined(__ELF__)
+ .section .note.GNU-stack,"",@progbits
+ #endif
+--- a/rts/AdjustorAsm.S
++++ b/rts/AdjustorAsm.S
+@@ -122,6 +122,6 @@
+ #endif /* defined(powerpc_HOST_ARCH) || defined(powerpc64_HOST_ARCH) */
+ 
+ /* mark stack as nonexecutable */
+-#if defined(__linux__) && defined(__ELF__)
++#if defined(__ELF__)
+ .section .note.GNU-stack,"",@progbits
+ #endif
+--- a/rts/StgCRunAsm.S
++++ b/rts/StgCRunAsm.S
+@@ -495,6 +495,6 @@
+ #endif /* !USE_MINIINTERPRETER */
+ 
+ /* mark stack as nonexecutable */
+-#if defined(__linux__) && defined(__ELF__)
++#if defined(__ELF__)
+ .section .note.GNU-stack,"",@progbits
+ #endif

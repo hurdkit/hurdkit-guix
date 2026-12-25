@@ -67,7 +67,10 @@
         (local-file (hurdkit-patch "ghc-hurd-io-wait-poll.patch"))
         ;; hurdkit-guix's own: O_RDWR is O_RDONLY|O_WRONLY on the Hurd, so read a
         ;; descriptor's mode under the access mask.
-        (local-file (hurdkit-patch "ghc-hurd-fd-mode.patch"))))
+        (local-file (hurdkit-patch "ghc-hurd-fd-mode.patch"))
+        ;; hurdkit-guix's own: assembly without .note.GNU-stack gave every
+        ;; program an executable stack.
+        (local-file (hurdkit-patch "ghc-hurd-noexecstack.patch"))))
 
 ;; The cross toolchain for the target: programs named x86_64-pc-gnu-gcc,
 ;; -ld, -ar, -nm, ... on PATH in the build.  Its libc is Hurdkit's glibc,
@@ -794,13 +797,17 @@
                    '("^libHSbase-[^_]*_p\\.a$"
                      "^libHSrts-[^_]*_p\\.a$"
                      "^libHSrts-[^_]*_thr_p\\.a$")))))
-            ;; The linker has nothing to say about the runtime when the
-            ;; installed compiler links a program.
+            ;; A program linked by the installed compiler has a stack which is
+            ;; not executable, and the linker has nothing to say about the
+            ;; runtime.
             (add-after 'check-settings-tools 'check-linked-program
               (lambda* (#:key inputs outputs #:allow-other-keys)
                 (define ghc
                   (string-append (assoc-ref outputs "out") "/bin/"
                                  #$%hurd-triplet "-ghc"))
+                (define readelf
+                  (search-input-file
+                   inputs (string-append "bin/" #$%hurd-triplet "-readelf")))
                 (call-with-output-file "hello.hs"
                   (lambda (p)
                     (display "main :: IO ()\nmain = putStrLn \"hello\"\n" p)))
@@ -811,9 +818,14 @@
                             ghc " " way " -fforce-recomp -o hello hello.hs"
                             " > link.log 2>&1; status=$?; cat link.log;"
                             " exit $status"))
-                   (when (zero? (system* "grep" "-E" "madvise"
+                   (when (zero? (system* "grep" "-E" "madvise|GNU-stack"
                                          "link.log"))
-                     (error "the linker complains about the runtime" way)))
+                     (error "the linker complains about the runtime" way))
+                   (invoke "sh" "-c"
+                           (string-append readelf " -lW hello > headers.log"))
+                   (unless (zero? (system* "grep" "-E" "GNU_STACK.* RW +0x"
+                                           "headers.log"))
+                     (error "the program's stack is executable" way)))
                  (list "" "-threaded"))))))))
 
     ;; Host libraries of the stage-1 compiler itself (native, as in
