@@ -247,18 +247,20 @@ cmd_guix_daemon() {
         --setenv=TMPDIR="$CI_WORK/build" --setenv=LC_ALL=C.UTF-8 \
         "$daemon" --build-users-group="$GUIX_BUILD_GROUP" \
         --max-jobs="$GUIX_MAX_JOBS" --substitute-urls="$GUIX_SUBSTITUTE_URLS"
-    local i
-    for (( i = 0; i < 30; i++ )); do
-        [[ -S "$CI_ROOT/var/guix/daemon-socket/socket" ]] && break
-        sleep 1
-    done
-    [[ -S "$CI_ROOT/var/guix/daemon-socket/socket" ]] || die "the daemon did not open its socket"
-    # A client that talks to the daemon.
-    local probe
+    # The socket's file is there before the daemon listens on it, and one can be
+    # left of an earlier daemon: only a client's answer says that it is ready.
+    local i probe
     probe="$(mktemp)"
     echo '(use-modules (guix store)) (with-store store (store-connection-version store))' > "$probe"
-    "$guix" repl -- "$probe" || die "the daemon does not answer"
-    rm -f "$probe"
+    for (( i = 1; ; i++ )); do
+        "$guix" repl -- "$probe" 2> "$probe.err" && break
+        if (( i == 30 )); then
+            cat "$probe.err" >&2
+            die "the daemon does not answer"
+        fi
+        sleep 1
+    done
+    rm -f "$probe" "$probe.err"
     say "guix-daemon runs: $("$guix" --version | sed -n 1p), build directory $CI_WORK/build"
 }
 

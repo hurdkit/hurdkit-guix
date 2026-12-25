@@ -50,6 +50,10 @@ for command in udevadm groupadd useradd; do
 echo "$(basename "$0") $*" >> "$TEST_DIR/calls"
 SH
 done
+stub sleep <<'SH'
+#!/usr/bin/env bash
+echo "sleep $*" >> "$TEST_DIR/calls"
+SH
 # A sudo that records the privileged calls and runs them as the caller.
 stub sudo <<'SH'
 #!/usr/bin/env bash
@@ -87,6 +91,11 @@ echo "guix $*" >> "$TEST_DIR/calls"
 case "$1" in
     --version) echo "guix (GNU Guix) 1.5.0-goonix.630ee30" ;;
     archive) [[ "$2" == --authorize ]] && echo "authorize $(cat)" >> "$TEST_DIR/calls" ;;
+    repl)
+        if (( $(grep -c '^guix repl' "$TEST_DIR/calls") <= ${FAKE_REFUSALS:-0} )); then
+            echo 'guix repl: error: failed to connect: Connection refused' >&2
+            exit 1
+        fi ;;
 esac
 exit 0
 SH
@@ -231,6 +240,22 @@ if grep -q -e 'generate-key' "$TEST_DIR/calls"; then
     not_ok 'no archive signing key is generated' "$(cat "$TEST_DIR/calls")"
 else
     ok 'no archive signing key is generated'
+fi
+fresh_root
+mkdir -p "$root/work/build"
+if output="$(FAKE_REFUSALS=3 daemon)" && [[ "$output" == *"guix-daemon runs"* ]]; then
+    ok 'a daemon which does not listen yet is asked again'
+else
+    not_ok 'a daemon which does not listen yet is asked again' "$output"
+fi
+fresh_root
+mkdir -p "$root/work/build"
+if output="$(FAKE_REFUSALS=1000 daemon)"; then
+    not_ok 'a daemon which never answers is an error' "$output"
+elif [[ "$output" == *"Connection refused"*"the daemon does not answer"* ]]; then
+    ok 'a daemon which never answers is an error'
+else
+    not_ok 'a daemon which never answers is an error' "$output"
 fi
 fresh_root
 mkdir -p "$root/work/build" "$root/etc/guix"
