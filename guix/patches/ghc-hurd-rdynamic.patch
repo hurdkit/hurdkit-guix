@@ -1,0 +1,21 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed GPL-3.0-or-later, like GHC itself.
+# -rdynamic was "ignored for compat" by a compiler which runs on the Hurd: it
+# passed the flag to the linker only on a Linux host.  The program then did
+# not export its symbols, and the runtime's linker could not look up those of
+# the program it was part of ("Failed to lookup symbol").  The GNU toolchain
+# takes the flag on the Hurd as it does on Linux.
+#
+Index: ghc-9.10.2/compiler/GHC/Driver/Session.hs
+===================================================================
+--- a/compiler/GHC/Driver/Session.hs
++++ b/compiler/GHC/Driver/Session.hs
+@@ -1077,7 +1077,7 @@
+   , make_ord_flag defGhcFlag "static"         (NoArg (removeWayDynP WayDyn))
+   , make_ord_flag defGhcFlag "dynamic"        (NoArg (addWayDynP WayDyn))
+   , make_ord_flag defGhcFlag "rdynamic" $ noArg $
+-#if defined(linux_HOST_OS)
++#if defined(linux_HOST_OS) || defined(gnu_HOST_OS)
+                               addOptl "-rdynamic"
+ #elif defined(mingw32_HOST_OS)
+                               addOptl "-Wl,--export-all-symbols"
