@@ -28,6 +28,7 @@
             gcc-hurdkit-cross
             mig-hurdkit-cross
             hurdkit-target-variant
+            hurdkit-mark-built
             hurd-hurdkit/hk-libc
             hurd-hurdkit/hk-libc-with
             gnumach-hurdkit-headers
@@ -618,8 +619,9 @@ cross build.  Native builds stay as they are."
     (_ input)))
 
 ;; The packages that 'hurdkit-target-variant' returns as they are: the
-;; variants it made, and the toolchain.  A variant of a toolchain package is
-;; built with the finished cross gcc, which is built from that very package:
+;; variants it made, which carry the mark, and the toolchain, listed here.  A
+;; variant of a toolchain package is built with the finished cross gcc, which
+;; is built from that very package:
 ;; under an operating system's transformation, which sees every package that
 ;; a gexp refers to, its derivation would need itself.  'glibc-hurdkit' is
 ;; named only where it is built for the build machine, to run localedef.
@@ -649,6 +651,29 @@ cross build.  Native builds stay as they are."
     ((_ #f . _) #t)
     (_ #f)))
 
+;; The mark of a package which 'hurdkit-target-variant' leaves as it is.  A
+;; copy of the package carries it, unlike its place in the table above: for a
+;; graft, 'package-mapping' copies every package, and the copies come back to
+;; 'hurdkit-target-variant', as the inputs of a variant's build system and as
+;; what a copy's gexps name.
+(define %hurdkit-built 'hurdkit-built)
+
+(define (marked? p)
+  (assq-ref (package-properties p) %hurdkit-built))
+
+(define (with-mark p)
+  (package
+    (inherit p)
+    (location (package-location p))
+    (properties `((,%hurdkit-built . #t) ,@(package-properties p)))))
+
+(define (hurdkit-mark-built p)
+  "Return P, with the mark if it is of the toolchain: what a 'package-mapping'
+over packages on Hurdkit's glibc is to do to each package before it copies it."
+  (if (and (hashq-ref %hurdkit-unchanged p) (not (marked? p)))
+      (with-mark p)
+      p))
+
 ;; One variant object per package: Guix caches bags and derivations by
 ;; object, so a new object at every reference would be lowered anew.
 (define hurdkit-target-variant
@@ -656,21 +681,19 @@ cross build.  Native builds stay as they are."
     "Return P, a package built for the Hurd, as built with Hurdkit's cross
 toolchain, together with its target inputs."
     (if (or (hashq-ref %hurdkit-unchanged p)
+            (marked? p)
             (names-own-toolchain? p))
         p
-        (let ((variant
-               (package
-                 (inherit p)
-                 (build-system (build-system-with-hurdkit-toolchain
-                                (package-build-system p)
-                                (hurdkit-source-patches p)))
-                 (inputs (map hurdkit-target-input (package-inputs p)))
-                 (propagated-inputs
-                  (map hurdkit-target-input (package-propagated-inputs p)))
-                 (replacement
-                  (and=> (package-replacement p) hurdkit-target-variant)))))
-          (hashq-set! %hurdkit-unchanged variant #t)
-          variant))))
+        (package
+          (inherit (with-mark p))
+          (build-system (build-system-with-hurdkit-toolchain
+                         (package-build-system p)
+                         (hurdkit-source-patches p)))
+          (inputs (map hurdkit-target-input (package-inputs p)))
+          (propagated-inputs
+           (map hurdkit-target-input (package-propagated-inputs p)))
+          (replacement
+           (and=> (package-replacement p) hurdkit-target-variant))))))
 
 ;; libirqhelp is built from the Hurd source.
 (define libirqhelp-hurdkit

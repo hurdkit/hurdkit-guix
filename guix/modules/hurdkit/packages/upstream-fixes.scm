@@ -71,10 +71,13 @@
 ;; only packages: the rest stays as it is.
 (define with-glibc-upstream-fixes
   (let* ((grafted (package
-                    (inherit glibc-hurdkit-cross)
+                    (inherit (hurdkit-mark-built glibc-hurdkit-cross))
                     (replacement glibc-hurdkit-cross/upstream-fixes)))
+         ;; The copies which the graft makes of the toolchain must stay as
+         ;; they are when the system's transformation meets them again.
          (graft (package-mapping (lambda (p)
-                                   (if (eq? p glibc-hurdkit-cross) grafted p))
+                                   (hurdkit-mark-built
+                                    (if (eq? p glibc-hurdkit-cross) grafted p)))
                                  #:deep? #t)))
     (lambda (obj)
       (if (package? obj) (graft obj) obj))))
