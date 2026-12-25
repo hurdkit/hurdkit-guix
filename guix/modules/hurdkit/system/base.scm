@@ -9,10 +9,15 @@
   #:use-module (hurdkit system virtio-net)
   #:export (operating-system-on-hurdkit))
 
-;; GNU Mach and its headers link no libc: they stay as they are.
+;; GNU Mach and its headers link no libc: they stay as they are.  So does the
+;; bootloader's GRUB, none of which is in the image (the build machine's GRUB
+;; installs it): on Hurdkit's glibc it does not compile, discarding a const
+;; which 'strchr' keeps since 2.43, and a system with a graft would build it,
+;; to know the references of every output.
 (define (on-hurdkit-libc obj)
   (if (and (package? obj)
-           (not (string-prefix? "gnumach" (package-name obj))))
+           (not (string-prefix? "gnumach" (package-name obj)))
+           (not (string=? "grub-minimal" (package-name obj))))
       (hurdkit-target-variant obj)
       obj))
 
