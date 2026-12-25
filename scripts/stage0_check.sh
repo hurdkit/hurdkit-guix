@@ -8,6 +8,8 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT" || exit 1
 ARTIFACT_DIR="${STAGE0_ARTIFACT_DIR:-$REPO_ROOT/img/stage0}"
 mkdir -p "$ARTIFACT_DIR"
+# The Hurd guest's directory (scripts/guix_vm.sh): its screenshot is there.
+HURD_DIR="${GUIX_DIR:-$REPO_ROOT/img/guix}"
 STAGE0_GPUS="${STAGE0_GPUS-amd nvidia}"
 STAGE0_VENUS_GPUS="${STAGE0_VENUS_GPUS-amd nvidia}"
 GUIX_OS="${GUIX_OS:-guix/hurd64.scm}"
@@ -41,10 +43,10 @@ run_logged() {
 
 if run_logged "$ARTIFACT_DIR/hurd-start.log" make guix-start GUIX_GPU=none; then
     hurd_started=1
-    cp img/guix/screen.ppm "$ARTIFACT_DIR/hurd-screen.ppm" 2>/dev/null || true
+    cp "$HURD_DIR/screen.ppm" "$ARTIFACT_DIR/hurd-screen.ppm" 2>/dev/null || true
     if run_logged "$ARTIFACT_DIR/hurd-screenshot.log" make guix-screenshot; then
-        cp img/guix/screen.ppm "$ARTIFACT_DIR/hurd-screen.ppm"
-        if dimensions=$(tclsh scripts/ppm_check.tcl dimensions img/guix/screen.ppm) &&
+        cp "$HURD_DIR/screen.ppm" "$ARTIFACT_DIR/hurd-screen.ppm"
+        if dimensions=$(tclsh scripts/ppm_check.tcl dimensions "$HURD_DIR/screen.ppm") &&
             [[ "$dimensions" == 640x400 || "$dimensions" == 720x400 ]]; then
             record PASS "Hurd boots with the default GPU setting ($dimensions)"
         else
