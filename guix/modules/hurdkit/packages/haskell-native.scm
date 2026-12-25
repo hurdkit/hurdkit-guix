@@ -251,6 +251,20 @@ it.")))
                               (string-append out "/bin/" program)))))
                '("ghc" "ghci" "ghc-pkg" "runghc" "runhaskell" "hsc2hs"
                  "hpc" "hp2ps"))))
+          ;; The compiler starts its external interpreter as ghc-iserv,
+          ;; ghc-iserv-prof or ghc-iserv-dyn beside its libraries, whatever
+          ;; prefix its own programs have.
+          (add-after 'install 'name-the-external-interpreter
+            (lambda* (#:key outputs #:allow-other-keys)
+              (let ((bin (string-append (assoc-ref outputs "out")
+                                        "/lib/x86_64-pc-gnu-ghc-9.10.2/bin/")))
+                (for-each
+                 (lambda (way)
+                   (let ((made (string-append "x86_64-pc-gnu-ghc-iserv" way)))
+                     (unless (file-exists? (string-append bin made))
+                       (error "no external interpreter" made))
+                     (symlink made (string-append bin "ghc-iserv" way))))
+                 '("" "-prof" "-dyn")))))
           (add-after 'patch-shebangs 'use-guest-shell
             (lambda* (#:key outputs #:allow-other-keys)
               (for-each
@@ -276,6 +290,11 @@ it.")))
                        (error "no such command" wrapper))
                      (invoke "cat" wrapper)))
                  '("ghc" "ghci" "ghc-pkg" "runghc" "runhaskell"))
+                (for-each
+                 (lambda (name)
+                   (unless (file-exists? (string-append bin "/" name))
+                     (error "no such program" name)))
+                 '("ghc-iserv" "ghc-iserv-prof" "ghc-iserv-dyn"))
                 ;; The shared libraries, and the profiling way without which
                 ;; nothing links with -prof.
                 (for-each

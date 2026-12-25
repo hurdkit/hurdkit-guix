@@ -1,10 +1,10 @@
 #!/bin/sh
 # Does the GHC on this system work?  Compiles and runs hello world and a
 # threaded program with several threads, evaluates in GHCi, builds a small
-# package with Cabal's Setup, compiles a Template Haskell splice, builds a
-# foreign library with Cabal for a C program to load, processes a file with
-# hsc2hs, and links a program with -rdynamic which looks up a symbol of its
-# own.  Run it inside a guest,
+# package with Cabal's Setup, compiles a Template Haskell splice, runs
+# splices in the external interpreter, builds a foreign library with Cabal
+# for a C program to load, processes a file with hsc2hs, and links a program
+# with -rdynamic which looks up a symbol of its own.  Run it inside a guest,
 # as any user, with ghc and a C toolchain on PATH.
 #
 # GHC also evaluates, interprets and runs splices with no C toolchain: the
@@ -74,6 +74,23 @@ import Language.Haskell.TH
 
 main :: IO ()
 main = print $(litE (integerL (product [1 .. 5])))
+HS
+
+cat >Th.hs <<'HS'
+{-# LANGUAGE TemplateHaskell #-}
+module Th (factorial) where
+
+import Language.Haskell.TH
+
+factorial :: Integer -> Q Exp
+factorial n = litE (integerL (product [1 .. n]))
+HS
+cat >uses.hs <<'HS'
+{-# LANGUAGE TemplateHaskell #-}
+import Th
+
+main :: IO ()
+main = print $(factorial 5)
 HS
 
 mkdir -p small/src small/app
@@ -316,6 +333,17 @@ splice_step() {
     expect 120 ./splice
 }
 
+# the external interpreter, plain, profiled and dynamic: each is a program of
+# its own beside the compiler's libraries
+iserv_step() {
+    expect 3628800 ghc -fexternal-interpreter -e 'product [1 .. 10 :: Integer]'
+    for way in '' -prof -dynamic; do
+        rm -f uses uses.o uses.hi Th.o Th.hi
+        ghc -v1 $way -fexternal-interpreter uses.hs -o uses
+        expect 120 ./uses
+    done
+}
+
 hsc2hs_step() {
     hsc2hs own.hsc
     ghc -v0 own.hs
@@ -357,6 +385,7 @@ step threaded threaded_step
 step ghci ghci_step
 step cabal cabal_step
 step splice splice_step
+step iserv iserv_step
 step flib flib_step
 step hsc2hs hsc2hs_step
 step rdynamic rdynamic_step
