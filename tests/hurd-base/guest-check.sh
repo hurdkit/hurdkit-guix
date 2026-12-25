@@ -104,4 +104,18 @@ month=$(unset LOCPATH; GUIX_LOCPATH=/tmp/base-locales LC_ALL=xx_XX.utf8 $sys/dat
 [ "$month" = janvier ] && pass "GUIX_LOCPATH is honoured (libc $version)" ||
     fail "GUIX_LOCPATH is ignored (libc $version): $month"
 rm -rf /tmp/base-locales
+# C.UTF-8, which programs ask for by name without any setting here.
+case " $(echo $listed) " in
+    *" C.UTF-8 "* | *" C.utf8 "*) pass "locale -a lists C.UTF-8" ;;
+    *) fail "locale -a lists no C.UTF-8" ;;
+esac
+guile=/run/current-system/profile/bin/guile
+(unset LOCPATH GUIX_LOCPATH
+ LC_ALL=C.UTF-8 $guile --no-auto-compile -c '(setlocale LC_ALL "")') &&
+    pass "setlocale with LC_ALL=C.UTF-8" || fail "setlocale with LC_ALL=C.UTF-8"
+said=$(unset LOCPATH GUIX_LOCPATH; LC_ALL=C.UTF-8 $sys/guix --version 2>&1 >/dev/null)
+case $said in
+    "") pass "guix says nothing under LC_ALL=C.UTF-8" ;;
+    *) fail "guix under LC_ALL=C.UTF-8: $said" ;;
+esac
 exit "$status"

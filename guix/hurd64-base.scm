@@ -9,7 +9,7 @@
 ;;
 ;; The guests with another Hurd or GNU Mach load one of those two.
 
-(use-modules (gnu) (gnu system hurd))
+(use-modules (gnu) (gnu system hurd) (gnu system locale))
 (use-package-modules ssh)
 
 ;; The guest's guix command and guix-daemon are goonix, like the host's
@@ -33,6 +33,16 @@
   (inherit %hurd-default-operating-system)
   (host-name "hurdkit")
   (timezone "Etc/UTC")
+
+  ;; C.UTF-8 among the system's locales.  A glibc built natively carries it,
+  ;; installed with the localedef it has just built; a cross-built one, which
+  ;; these guests run on, cannot run that and has none.  Here the building
+  ;; machine's localedef of the same version compiles it.
+  (locale-definitions
+   (cons (locale-definition (name "C.UTF-8")
+                            (source "C")
+                            (charset "UTF-8"))
+         %default-locale-definitions))
 
   ;; The Mach console goes to the first serial line, so that the boot
   ;; messages are visible in a headless QEMU ("-serial file:...").
