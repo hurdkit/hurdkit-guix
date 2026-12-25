@@ -82,6 +82,10 @@
     (build-system gnu-build-system)
     (arguments
      (list #:tests? #f
+           #:modules '((guix build gnu-build-system)
+                       (guix build utils)
+                       (ice-9 regex)
+                       (ice-9 textual-ports))
            #:phases
            #~(modify-phases %standard-phases
                ;; The git source has no configure script and none is
@@ -120,6 +124,15 @@
                                 (or native-inputs inputs)
                                 "bin/x86_64-pc-gnu-g++"))
                           (out (assoc-ref outputs "out"))
+                          ;; The runtime options goonix gives its own daemon,
+                          ;; read from the file which builds that one.
+                          (rtsopts
+                           (match:substring
+                            (string-match
+                             "\"(-with-rtsopts=[^\"]*)\""
+                             (call-with-input-file "daemon/local.mk"
+                               get-string-all))
+                            1))
                           (lib-dirs (list #+(file-append %hurd-libgcrypt "/lib")
                                           #+(file-append %hurd-sqlite "/lib")
                                           #+(file-append %hurd-zlib "/lib")
@@ -136,7 +149,7 @@
                      (apply invoke ghc "--make"
                             "-O2" "-Wall" "-Wcompat" "-Widentities"
                             "-Wredundant-constraints"
-                            "-threaded" "-rtsopts" "-with-rtsopts=-N"
+                            "-threaded" "-rtsopts" rtsopts
                             "-XGHC2024" "-XStrictData"
                             "-package" "process" "-package" "directory"
                             "-idaemon/src"
