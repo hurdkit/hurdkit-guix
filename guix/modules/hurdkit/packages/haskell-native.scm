@@ -106,7 +106,8 @@
             ;; These look at an installed compiler.
             (delete 'remove-unnecessary-references)
             (delete 'replace-$pkgroot)
-            (delete 'check-settings-tools)))))
+            (delete 'check-settings-tools)
+            (delete 'check-linked-program)))))
     (synopsis "Binary distribution of a GHC that runs on the Hurd")
     (description
      "Hadrian's binary distribution of GHC 9.10 for x86_64-pc-gnu, built on

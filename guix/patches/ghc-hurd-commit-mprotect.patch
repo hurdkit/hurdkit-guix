@@ -4,7 +4,7 @@
 # mmap(MAP_FIXED) (rts/posix/OSMem.c).  glibc's Hurd mmap replaces a
 # mapping in two steps, vm_deallocate and vm_map; a thread which maps
 # memory in between takes the range and the program dies with "Unable to
-# commit".  Applies after ghc-madvise-enosys.patch.
+# commit".  Applies after ghc-hurd-madvise-stub.patch.
 #
 Index: ghc-9.10.2/rts/posix/OSMem.c
 ===================================================================

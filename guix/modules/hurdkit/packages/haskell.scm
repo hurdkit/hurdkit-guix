@@ -48,9 +48,9 @@
         ;; hurdkit-guix's own (not Debian's): the cross build's RTS
         ;; configure rejects the derived "x86_64-hurd" host string.
         (local-file (hurdkit-patch "ghc-config-sub-hurd.patch"))
-        ;; hurdkit-guix's own: no madvise on the Hurd (ENOSYS), so
-        ;; the RTS must not print "unable to decommit memory".
-        (local-file (hurdkit-patch "ghc-madvise-enosys.patch"))
+        ;; hurdkit-guix's own: madvise is a stub on the Hurd, so the RTS
+        ;; does not name it (the linker warned about every program).
+        (local-file (hurdkit-patch "ghc-hurd-madvise-stub.patch"))
         ;; hurdkit-guix's own: the RTS ticks with a thread, as on Linux;
         ;; glibc's timer_create refuses CLOCK_MONOTONIC.
         (local-file (hurdkit-patch "ghc-hurd-pthread-ticker.patch"))
@@ -793,7 +793,28 @@
                          (error "no installed file matches" pattern))))
                    '("^libHSbase-[^_]*_p\\.a$"
                      "^libHSrts-[^_]*_p\\.a$"
-                     "^libHSrts-[^_]*_thr_p\\.a$")))))))))
+                     "^libHSrts-[^_]*_thr_p\\.a$")))))
+            ;; The linker has nothing to say about the runtime when the
+            ;; installed compiler links a program.
+            (add-after 'check-settings-tools 'check-linked-program
+              (lambda* (#:key inputs outputs #:allow-other-keys)
+                (define ghc
+                  (string-append (assoc-ref outputs "out") "/bin/"
+                                 #$%hurd-triplet "-ghc"))
+                (call-with-output-file "hello.hs"
+                  (lambda (p)
+                    (display "main :: IO ()\nmain = putStrLn \"hello\"\n" p)))
+                (for-each
+                 (lambda (way)
+                   (invoke "sh" "-c"
+                           (string-append
+                            ghc " " way " -fforce-recomp -o hello hello.hs"
+                            " > link.log 2>&1; status=$?; cat link.log;"
+                            " exit $status"))
+                   (when (zero? (system* "grep" "-E" "madvise"
+                                         "link.log"))
+                     (error "the linker complains about the runtime" way)))
+                 (list "" "-threaded"))))))))
 
     ;; Host libraries of the stage-1 compiler itself (native, as in
     ;; ghc-9.10): bash-minimal, gmp, ncurses, libffi.  The Hurd builds

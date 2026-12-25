@@ -1,0 +1,60 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed GPL-3.0-or-later, like GHC itself.
+# osMem: name madvise only where the C library has it
+# (rts/posix/OSMem.c).  glibc on the Hurd has a stub (__stub_madvise in
+# <gnu/stubs.h>) which fails with ENOSYS: the runtime reported "unable to
+# decommit memory" at the end of every program, and the linker warns
+# "madvise is not implemented and will always fail" about every program
+# it links.  Without the calls no memory goes back to the system, as
+# before.
+#
+Index: ghc-9.10.2/rts/posix/OSMem.c
+===================================================================
+--- a/rts/posix/OSMem.c
++++ b/rts/posix/OSMem.c
+@@ -161,7 +161,7 @@
+ static void
+ post_mmap_madvise(int operation, W_ size, void *ret)
+ {
+-#if defined(MADV_WILLNEED)
++#if defined(MADV_WILLNEED) && !defined(__stub_madvise)
+     if (operation & MEM_COMMIT) {
+         madvise(ret, size, MADV_WILLNEED);
+ # if defined(MADV_DODUMP)
+@@ -658,19 +658,24 @@
+ 
+ void osDecommitMemory(void *at, W_ size)
+ {
+-    int r;
+-
+     // First make the memory unaccessible (so that we get a segfault
+     // at the next attempt to touch it)
+     // We only do this in DEBUG because it forces the OS to remove
+     // all MMU entries for this page range, and there is no reason
+     // to do so unless there is memory pressure
+ #if defined(DEBUG)
+-    r = mprotect(at, size, PROT_NONE);
+-    if(r < 0)
++    if(mprotect(at, size, PROT_NONE) < 0)
+         sysErrorBelch("unable to make released memory unaccessible");
+ #endif
+ 
++#if defined(__stub_madvise)
++    // The C library has only a stub for madvise (GNU/Hurd), so nothing can be
++    // decommitted, and to name it makes the linker warn about every program.
++    (void)at;
++    (void)size;
++#else
++    int r;
++
+ #if defined(MADV_FREE)
+     // See Note [MADV_FREE and MADV_DONTNEED].
+     // If MADV_FREE is disabled, fall-through to MADV_DONTNEED.
+@@ -697,6 +702,7 @@
+     r = madvise(at, size, MADV_DONTNEED);
+     if(r < 0)
+         sysErrorBelch("unable to decommit memory");
++#endif
+ }
+ 
+ void osReleaseHeapMemory(void)
