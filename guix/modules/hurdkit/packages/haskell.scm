@@ -39,7 +39,10 @@
   (list (local-file (hurdkit-patch "ghc-rts-setnumcapabilities-ticker.patch"))
         ;; hurdkit-guix's own: the runtime's loops which wait for another OS
         ;; thread give up the processor.
-        (local-file (hurdkit-patch "ghc-rts-waiting-loops.patch"))))
+        (local-file (hurdkit-patch "ghc-rts-waiting-loops.patch"))
+        ;; "+RTS -Di" does not read an operand of a bytecode instruction as a
+        ;; pointer.
+        (local-file (hurdkit-patch "ghc-rts-disassembler-brk-fun.patch"))))
 
 ;; Debian's three hurd-amd64 patches for GHC 9.10 (origin headers in the
 ;; patch files): getExecutablePath on gnu_HOST_OS, the "gnu" OS encoding,

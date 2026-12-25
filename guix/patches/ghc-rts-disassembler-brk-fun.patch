@@ -1,0 +1,26 @@
+rts: the disassembler reads all six operands of BRK_FUN
+
+Backport of GHC commit 721ac00d63 ("rts/Disassembler: Fix encoding of
+BRK_FUN instruction", GHC #25374), its change to rts/Disassembler.c only.
+Without it "+RTS -Di" reads an operand of BRK_FUN as a pointer and the
+interpreter dies (testsuite T23142).
+
+diff --git a/rts/Disassembler.c b/rts/Disassembler.c
+index b93c082a8f..7c915aca77 100644
+--- a/rts/Disassembler.c
++++ b/rts/Disassembler.c
+@@ -67,12 +67,12 @@ disInstr ( StgBCO *bco, int pc )
+       case bci_BRK_FUN:
+          debugBelch ("BRK_FUN  " );  printPtr( ptrs[instrs[pc]] );
+          debugBelch (" %d ", instrs[pc+1]); printPtr( ptrs[instrs[pc+2]] );
+-         CostCentre* cc = (CostCentre*)literals[instrs[pc+3]];
++         CostCentre* cc = (CostCentre*)literals[instrs[pc+5]];
+          if (cc) {
+            debugBelch(" %s", cc->label);
+          }
+          debugBelch("\n");
+-         pc += 4;
++         pc += 6;
+          break;
+       case bci_SWIZZLE: {
+          W_     stkoff = BCO_GET_LARGE_ARG;
