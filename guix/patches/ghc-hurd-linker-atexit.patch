@@ -1,0 +1,25 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed GPL-3.0-or-later, like GHC itself.
+# The runtime's linker looks up a few names of the C library itself.  Its
+# table was built on Linux only, so an object which calls atexit, which glibc
+# does not export from its shared object (it comes from the static part, on
+# this system libcrt_nonshared.a), did not resolve on the Hurd.
+# The table's other names, the stat family and mknod, are exported by the
+# shared object here too.  Under the runtime's feature macros every name
+# stands for the function of that name; struct stat and struct stat64 are not
+# the same here (192 and 176 bytes), and a loaded object gets the function it
+# was compiled against.
+#
+Index: ghc-9.10.2/rts/Linker.c
+===================================================================
+--- a/rts/Linker.c
++++ b/rts/Linker.c
+@@ -602,7 +602,7 @@
+ #   define SPECIAL_SYMBOL(sym) \
+       if (strcmp(symbol, #sym) == 0) return (void*)&sym;
+ 
+-#   if defined(HAVE_SYS_STAT_H) && defined(linux_HOST_OS) && defined(__GLIBC__)
++#   if defined(HAVE_SYS_STAT_H) && (defined(linux_HOST_OS) || defined(gnu_HOST_OS)) && defined(__GLIBC__)
+     // HACK: GLIBC implements these functions with a great deal of trickery where
+     //       they are either inlined at compile time to their corresponding
+     //       __xxxx(SYS_VER, ...) function or direct syscalls, or resolved at
