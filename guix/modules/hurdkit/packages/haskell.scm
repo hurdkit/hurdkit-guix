@@ -32,11 +32,14 @@
 
 (define %hurd-triplet "x86_64-pc-gnu")
 
-;; Runtime system fixes from GHC upstream (origin headers in the patch
-;; files).  The compiler for the Hurd takes them, and so does the one on
-;; Linux whose results the Hurd's are compared with.
+;; Runtime system fixes, from GHC upstream unless said otherwise (origin
+;; headers in the patch files).  The compiler for the Hurd takes them, and
+;; so does the one on Linux whose results the Hurd's are compared with.
 (define %ghc-rts-patches
-  (list (local-file (hurdkit-patch "ghc-rts-setnumcapabilities-ticker.patch"))))
+  (list (local-file (hurdkit-patch "ghc-rts-setnumcapabilities-ticker.patch"))
+        ;; hurdkit-guix's own: the runtime's loops which wait for another OS
+        ;; thread give up the processor.
+        (local-file (hurdkit-patch "ghc-rts-waiting-loops.patch"))))
 
 ;; Debian's three hurd-amd64 patches for GHC 9.10 (origin headers in the
 ;; patch files): getExecutablePath on gnu_HOST_OS, the "gnu" OS encoding,
