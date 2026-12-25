@@ -41,9 +41,9 @@ else
     failures=1
 fi
 # The branch that flake.lock's original ref follows and that flake.nix
-# names.  The pin is on daemon-hurd (the goonix branch plus the Hurd
-# daemon); a pin that follows the goonix branch moves back to its older
-# tip on the next `nix flake update`.  Comparing the two refs alone would
+# names.  The pin is on daemon-hurd, the commit of the goonix branch which
+# the guests go with; a pin that follows the goonix branch moves to
+# whatever its tip is on the next `nix flake update`.  Comparing the two refs alone would
 # not see both moved back together.
 pin_branch=daemon-hurd
 if [[ "$lock_ref" == "$pin_branch" && "$nix_ref" == "$pin_branch" ]]; then

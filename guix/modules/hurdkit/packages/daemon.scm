@@ -77,8 +77,7 @@
   (package
     (name "goonix-hurd-haskell-daemon")
     (version (package-version %goonix))
-    ;; The daemon sources at the pinned goonix commit (the pin carries
-    ;; the daemon-hurd branch: the goonix branch plus the Hurd daemon).
+    ;; The daemon sources at the pinned goonix commit.
     (source (package-source %goonix))
     (build-system gnu-build-system)
     (arguments
@@ -147,6 +146,7 @@
                             "daemon/cbits/files.c"
                             "daemon/cbits/helpers.c"
                             "daemon/cbits/logs.c"
+                            "daemon/cbits/hurd.c"
                             "daemon/app/Main.hs"
                             (append (map (lambda (dir)
                                            (string-append "-L" dir))
