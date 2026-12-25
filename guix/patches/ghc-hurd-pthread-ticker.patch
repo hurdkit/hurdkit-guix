@@ -1,7 +1,10 @@
 # hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
 # Licensed GPL-3.0-or-later, like GHC itself.
 # ticker: the RTS ticks with a thread on the Hurd, as on Linux, instead
-# of setitimer or timer_create (rts/posix/Ticker.c).
+# of setitimer or timer_create (rts/posix/Ticker.c).  The thread waits until
+# the next tick is due and gives a tick for every interval which has passed,
+# as a wait on GNU Mach ends well after the time asked for
+# (rts/posix/ticker/Pthread.c).
 --- a/rts/posix/Ticker.c
 +++ b/rts/posix/Ticker.c
 @@ -87,6 +87,15 @@
@@ -20,3 +23,75 @@
  #if defined(solaris2_HOST_OS)
  /* USE_TIMER_CREATE is usually disabled for Solaris. In fact it is
     supported well on this OS, but requires additional privilege. When
+--- a/rts/posix/ticker/Pthread.c
++++ b/rts/posix/ticker/Pthread.c
+@@ -86,15 +86,51 @@
+ static Mutex mutex;
+ static OSThreadId thread;
+ 
++#if defined(gnu_HOST_OS)
++/*
++ * A wait may end well after the time asked for: on GNU Mach a wait of one of
++ * the kernel's 10 ms can last two.  The RTS counts its intervals (idle GC,
++ * context switches, heap samples, the time profile) in ticks, so a wait of one
++ * interval per tick stretches all of them, a 1 ms tick ten-fold or more.
++ * Wait until the next tick is due instead, then give one tick for every
++ * interval which has passed by now.  Those of one wake-up cover up to 100 ms,
++ * so an idle delay that short (-I0.1 or less) can pass in them although the
++ * program ran in between; the default of 0.3 s cannot.
++ */
++static void tickUntilNow(TickProc handle_tick, Time *due)
++{
++    Time now = getProcessElapsedTime();
++
++    // Do not make up for a longer gap, after the process was stopped say.
++    if (now - *due > MSToTime(100)) {
++        *due = now;
++    }
++    // More than one call at a time does not switch contexts more than once:
++    // handle_tick() only raises flags.
++    while (*due <= now && !RELAXED_LOAD(&stopped)) {
++        handle_tick(0);
++        *due += itimer_interval;
++    }
++}
++#endif
++
+ static void *itimer_thread_func(void *_handle_tick)
+ {
+     TickProc handle_tick = _handle_tick;
++#if defined(gnu_HOST_OS)
++    Time due = getProcessElapsedTime() + itimer_interval;
++#endif
+ 
+     // Relaxed is sufficient: If we don't see that exited was set in one iteration we will
+     // see it next time.
+     TSAN_ANNOTATE_BENIGN_RACE(&exited, "itimer_thread_func");
+     while (!RELAXED_LOAD(&exited)) {
+-        if (rtsSleep(itimer_interval) != 0) {
++#if defined(gnu_HOST_OS)
++        Time wait = stg_max(due - getProcessElapsedTime(), 0);
++#else
++        Time wait = itimer_interval;
++#endif
++        if (rtsSleep(wait) != 0) {
+             sysErrorBelch("Ticker: sleep failed: %s", strerror(errno));
+         }
+ 
+@@ -107,8 +143,16 @@
+                 waitCondition(&start_cond, &mutex);
+             }
+             OS_RELEASE_LOCK(&mutex);
++#if defined(gnu_HOST_OS)
++            // no ticks are due for the time in which the ticker was stopped
++            due = getProcessElapsedTime() + itimer_interval;
++#endif
+         } else {
++#if defined(gnu_HOST_OS)
++            tickUntilNow(handle_tick, &due);
++#else
+             handle_tick(0);
++#endif
+         }
+     }
+ 

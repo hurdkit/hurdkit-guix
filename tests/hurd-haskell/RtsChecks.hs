@@ -22,6 +22,10 @@
 --                   (threaded runtime, run with +RTS -I0.3)
 --   no-idle-gc      it does not with +RTS -I0, so idle-gc measures the
 --                   idle collection
+--   idle-gc-short-tick
+--                   idle-gc with the tick of the profiled runtime (+RTS
+--                   -I0.3 -V0.001): the idle delay is counted in ticks, so
+--                   a ticker which falls behind its interval makes it late
 --   idle-cpu        a program that only waits takes little processor time
 --   thread-ids      the number the runtime has for an OS thread is its own,
 --                   stays the same and is never 0
@@ -413,6 +417,7 @@ checks =
   , ("fd-states", descriptorStates)
   , ("idle-gc", idleGC True)
   , ("no-idle-gc", idleGC False)
+  , ("idle-gc-short-tick", idleGC True)
   , ("idle-cpu", idleCPU)
   , ("thread-ids", threadIds)
   ]

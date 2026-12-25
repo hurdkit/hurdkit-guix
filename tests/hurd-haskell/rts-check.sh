@@ -122,6 +122,8 @@ run() {
     done
     one 'RTS threaded idle-gc' 60 ./rts-threaded idle-gc +RTS "-N$caps" -I0.3 -RTS
     one 'RTS threaded no-idle-gc' 60 ./rts-threaded no-idle-gc +RTS "-N$caps" -I0 -RTS
+    one 'RTS threaded idle-gc-short-tick' 60 ./rts-threaded idle-gc-short-tick \
+        +RTS "-N$caps" -I0.3 -V0.001 -RTS
     for check in safe-load signals timers fds-small fds fd-closed fd-states \
             idle-cpu thread-ids; do
         one "RTS non-threaded $check" 60 ./rts-single "$check"
