@@ -1,0 +1,85 @@
+From d0aa274b1b707f5579edfb89de295665d4555497 Mon Sep 17 00:00:00 2001
+From: ajrojas <ajrojas.lab@gmail.com>
+Date: Fri, 27 Nov 2026 08:24:12 -0300
+Subject: [PATCH] elfcore: Do not write struct padding into notes
+Upstream-commit: d0aa274b1b707f5579edfb89de295665d4555497 (https://git.savannah.gnu.org/git/hurd/hurd.git)
+
+DEFINE_NOTE puts the data of a note after the packed 20-byte header.
+When the data is 8-byte aligned, as lwpstatus_t, pstatus_t, psinfo_t
+and auxv_t are on x86_64, the compiler adds 4 bytes of padding in
+between, and write_note wrote them to the file along with the header.
+The contents of each of these notes were shifted by 4 bytes and the
+last 4 bytes were cut off.  gdb then reads the same id for every thread
+and fails with an internal error in get_thread_regcache.
+
+Write the header and the data separately.  On i386 there is no padding,
+so the output is the same there.
+
+Also advance the offset after a partial write (the old loop wrote every
+chunk at the same offset), write nothing when the offset is already
+past the core limit instead of computing a negative size, and return
+EIO when io_write writes nothing instead of looping forever.
+Message-ID: <20261127112412.64529-1-ajrojas.lab@gmail.com>
+---
+ exec/elfcore.c | 29 ++++++++++++++++++++---------
+ 1 file changed, 20 insertions(+), 9 deletions(-)
+
+diff --git a/exec/elfcore.c b/exec/elfcore.c
+index 4b2afdf1..262842ce 100644
+--- a/exec/elfcore.c
++++ b/exec/elfcore.c
+@@ -276,7 +276,7 @@ dump_core (task_t task, file_t file, off_t corelimit,
+ #define DEFINE_NOTE(typename) struct { struct note_header hdr; typename data; }
+ #define WRITE_NOTE(type, var) ({ 					      \
+   (var).hdr = NOTE_HEADER ((type), sizeof (var).data);			      \
+-  write_note (&(var).hdr);						      \
++  write_note (&(var).hdr, &(var).data);					      \
+ })
+   struct note_header
+   {
+@@ -285,26 +285,37 @@ dump_core (task_t task, file_t file, off_t corelimit,
+   } __attribute__ ((packed));
+ #define NOTE_HEADER(type, size) \
+   ((struct note_header) { { sizeof "CORE", (size), (type) }, "CORE" })
+-  inline error_t write_note (struct note_header *hdr)
++  /* Write SIZE bytes from DATA at OFFSET, within CORELIMIT, and advance
++     OFFSET.  */
++  inline error_t write_bytes (const void *data, size_t size)
+     {
+-      error_t err = 0;
+-      char *data = (char *) hdr;
+-      size_t size = sizeof *hdr + hdr->note.n_descsz;
++      const char *p = data;
+       if (corelimit >= 0 && offset + size > corelimit)
+-	size = corelimit - offset;
++	size = corelimit > offset ? corelimit - offset : 0;
+       while (size > 0)
+ 	{
+-	  err = io_write (file, data, size, offset, &wrote);
++	  error_t err = io_write (file, p, size, offset, &wrote);
+ 	  if (err)
+ 	    return err;
+ 	  if (wrote > size)
+ 	    return EGRATUITOUS;
+-	  data += wrote;
++	  if (wrote == 0)
++	    return EIO;
++	  p += wrote;
++	  offset += wrote;
+ 	  size -= wrote;
+ 	}
+-      offset = (offset + wrote + 3) &~ 3; /* Pad it to word alignment.  */
+       return 0;
+     }
++  /* DEFINE_NOTE can have padding between the header and the data (4 bytes
++     on x86_64), which must not go into the file.  */
++  inline error_t write_note (struct note_header *hdr, const void *desc)
++    {
++      error_t err = write_bytes (hdr, sizeof *hdr)
++		    ?: write_bytes (desc, hdr->note.n_descsz);
++      offset = (offset + 3) &~ 3; /* Pad it to word alignment.  */
++      return err;
++    }
+ 
+   struct vm_region_list
+   {

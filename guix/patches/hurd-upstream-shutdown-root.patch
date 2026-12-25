@@ -1,0 +1,38 @@
+From 30202dccdf54fc7efb0c4a4ccf6c9e2eadf6041a Mon Sep 17 00:00:00 2001
+From: ajrojas <ajrojas.lab@gmail.com>
+Date: Thu, 26 Nov 2026 11:07:33 -0300
+Subject: [PATCH] shutdown: Only let root power the machine off
+Upstream-commit: 30202dccdf54fc7efb0c4a4ccf6c9e2eadf6041a (https://git.savannah.gnu.org/git/hurd/hurd.git)
+
+acpi_sleep is restricted to root, but the shutdown translator runs as
+root and makes that call for whoever sends it shutdown_shutdown.  So
+once /servers/shutdown is set up, as Debian's setup-translators does,
+any user can power the machine off at once, without stopping services
+or syncing file systems.  The mode of the node does not prevent it: a
+lookup with no open flags succeeds for anyone, and the RPC needs no
+more.
+
+startup opens /servers/shutdown as root, so halt keeps working.
+Message-ID: <20261126140733.168756-1-ajrojas.lab@gmail.com>
+---
+ shutdown/shutdown.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/shutdown/shutdown.c b/shutdown/shutdown.c
+index 4a2b1a41..e69c9874 100644
+--- a/shutdown/shutdown.c
++++ b/shutdown/shutdown.c
+@@ -81,6 +81,13 @@ S_shutdown_shutdown(trivfs_protid_t server)
+   kern_return_t err;
+   mach_port_t acpi;
+ 
++  if (!server)
++    return EOPNOTSUPP;
++
++  /* Only root may power the machine off.  */
++  if (!server->isroot)
++    return EPERM;
++
+   acpi = get_acpi();
+   if (acpi == MACH_PORT_NULL)
+     return EIO;

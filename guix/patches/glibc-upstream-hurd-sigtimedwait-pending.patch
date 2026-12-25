@@ -1,0 +1,151 @@
+From 4244e24a55aa3951cddf717f0238219e80a011a6 Mon Sep 17 00:00:00 2001
+From: Florian Weimer <fweimer@redhat.com>
+Date: Mon, 21 Dec 2026 20:09:52 +0100
+Subject: [PATCH] hurd: Clear pending signals in sigtimedwait and update
+ siginfo_t data
+Upstream-commit: cc78d088e61f0f8bb78ede3d67ed7c8c1d9cd8ab (https://sourceware.org/git/glibc.git), context adjusted
+
+This fixes a support/tst-support_wait_sigpending test failure,
+but not all posix/tst-wait3, posix/tst-wait4, posix/tst-waitid
+failures due to bug 35175.
+
+Reviewed-by: Samuel Thibault <samuel.thibault@ens-lyon.org>
+(cherry picked from commit cc78d088e61f0f8bb78ede3d67ed7c8c1d9cd8ab)
+---
+ hurd/hurdsig.c                     | 14 ++++++++---
+ sysdeps/hurd/include/hurd/signal.h |  4 +++
+ sysdeps/mach/hurd/sigtimedwait.c   | 39 ++++++++++++++++++------------
+ 3 files changed, 37 insertions(+), 20 deletions(-)
+
+diff --git a/hurd/hurdsig.c b/hurd/hurdsig.c
+index 617c7c08a4..60060aaba7 100644
+--- a/hurd/hurdsig.c
++++ b/hurd/hurdsig.c
+@@ -32,6 +32,7 @@
+ #include <hurd/id.h>
+ #include <hurd/signal.h>
+ #include <hurd/userlink.h>
++#include <sigsetops.h>
+ 
+ #include "hurdfault.h"
+ #include "hurdmalloc.h"		/* XXX */
+@@ -554,8 +555,8 @@ libc_hidden_def (_hurd_sigstate_pending)
+ /* Clear a pending signal and return the associated detailed
+    signal information. SS must be locked, and must have signal SIGNO
+    pending, either directly or through the global sigstate.  */
+-static struct hurd_signal_detail
+-sigstate_clear_pending (struct hurd_sigstate *ss, int signo)
++struct hurd_signal_detail
++_hurd_sigstate_clear_pending (struct hurd_sigstate *ss, int signo)
+ {
+   if (_hurd_sigstate_is_global_rcv (ss)
+       && __sigismember (&_hurd_global_sigstate->pending, signo))
+@@ -843,7 +844,7 @@ _hurdsig_abort_rpcs (struct hurd_sigstate *ss, int signo, int sigthread,
+          call above will retry their RPCs unless we clear SS->intr_port.  So we
+          clear it for the thread taking a signal when SA_RESTART is clear, so
+          that its call returns the server's response to the RPC (which includes
+-         the possibility of EINTR).  */      
++         the possibility of EINTR).  */
+       if (! signo || !(_hurd_sigstate_actions (ss) [signo].sa_flags & SA_RESTART))
+         ss->intr_port = MACH_PORT_NULL;
+     }
+@@ -1658,12 +1659,17 @@ post_pending (struct hurd_sigstate *ss, sigset_t pending, void (*reply) (void))
+   for (signo = 1; signo < NSIG; ++signo)
+     if (__sigismember (&pending, signo))
+       {
+-	detail = sigstate_clear_pending (ss, signo);
++	detail = _hurd_sigstate_clear_pending (ss, signo);
+ 	_hurd_sigstate_unlock (ss);
+ 
+ 	/* Will reacquire the lock, except if the signal is traced.  */
+ 	if (! post_signal (ss, signo, &detail, 0, reply))
+ 	  return 0;
++
++	/* Another thread may have cleared pending signals via
++	   sigtimedwait while this thread did not have the lock.  */
++	sigset_t newpending = _hurd_sigstate_pending (ss);
++	__sigandset (&pending, &pending, &newpending);
+       }
+ 
+   /* No more signals pending; SS->lock is still locked.  */
+diff --git a/sysdeps/hurd/include/hurd/signal.h b/sysdeps/hurd/include/hurd/signal.h
+index 1f452961c0..66a1959170 100644
+--- a/sysdeps/hurd/include/hurd/signal.h
++++ b/sysdeps/hurd/include/hurd/signal.h
+@@ -16,6 +16,10 @@ extern int _hurd_sigstate_is_global_rcv (const struct hurd_sigstate *ss);
+ extern error_t __sigthreadmask (struct hurd_sigstate *ss, int how,
+ 				const sigset_t *set, sigset_t *oset, int clear_pending);
+ 
++struct hurd_signal_detail _hurd_sigstate_clear_pending (struct hurd_sigstate *,
++							int signo)
++  attribute_hidden;
++
+ #if defined __USE_EXTERN_INLINES
+ # if IS_IN (libc) || IS_IN (libpthread)
+ #  include <sigsetops.h>
+diff --git a/sysdeps/mach/hurd/sigtimedwait.c b/sysdeps/mach/hurd/sigtimedwait.c
+index 4ffdc1b2e6..a597638074 100644
+--- a/sysdeps/mach/hurd/sigtimedwait.c
++++ b/sysdeps/mach/hurd/sigtimedwait.c
+@@ -22,8 +22,27 @@
+ #include <hurd/msg.h>
+ #include <hurd/sigpreempt.h>
+ #include <assert.h>
++#include <string.h>
+ #include <sysdep-cancel.h>
+ 
++static void
++copy_detail_to_siginfo (const struct hurd_signal_detail *detail,
++			 siginfo_t *info, int signo)
++{
++  if (info == NULL)
++    return;
++
++  memset (info, 0, sizeof (*info));
++  info->si_signo = signo;
++  info->si_errno = detail->error;
++  info->si_code = detail->code;
++
++  /* XXX */
++  info->si_pid = -1;
++  info->si_uid = -1;
++}
++
++
+ int
+ __sigtimedwait (const sigset_t *set, siginfo_t *info,
+ 		const struct timespec *timeout)
+@@ -50,21 +69,7 @@ __sigtimedwait (const sigset_t *set, siginfo_t *info,
+ 	return SIG_ERR;
+ 
+       signo = *sigp;
+-
+-      if (info)
+-	{
+-	  info->si_signo = signo;
+-	  info->si_errno = detail->error;
+-	  info->si_code = detail->code;
+-
+-	  /* XXX */
+-	  info->si_pid = -1;
+-	  info->si_uid = -1;
+-	  info->si_addr = (void *) NULL;
+-	  info->si_status = 0;
+-	  info->si_band = 0;
+-	  info->si_value.sival_int = 0;
+-	}
++      copy_detail_to_siginfo (detail, info, signo);
+ 
+       /* Make sure this is all kosher */
+       assert (__sigismember (&mask, signo));
+@@ -102,7 +107,9 @@ __sigtimedwait (const sigset_t *set, siginfo_t *info,
+       for (signo = 1; signo < NSIG; signo++)
+ 	if (__sigismember (&ready, signo))
+ 	  {
+-	    __sigdelset (&ready, signo);
++	    struct hurd_signal_detail detail
++	      = _hurd_sigstate_clear_pending (ss, signo);
++	    copy_detail_to_siginfo (&detail, info, signo);
+ 	    goto all_done;
+ 	  }
+       /* Huh?  Where'd it go? */

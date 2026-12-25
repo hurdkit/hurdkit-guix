@@ -29,6 +29,7 @@
             mig-hurdkit-cross
             hurdkit-target-variant
             hurd-hurdkit/hk-libc
+            hurd-hurdkit/hk-libc-with
             gnumach-hurdkit-headers
             hurdkit-cross-kernel-headers
             libirqhelp-hurdkit))
@@ -685,8 +686,9 @@ toolchain, together with its target inputs."
     "hurd-task-max-priority.patch"
     "hurd-vm-page-read-if-present.patch"))
 
-;; The Hurd of the guest (hurd-hurdkit), built on Hurdkit's glibc.
-(define hurd-hurdkit/hk-libc
+;; The Hurd of the guest (hurd-hurdkit), built on Hurdkit's glibc, with
+;; MORE-PATCHES, files, applied last.
+(define (hurd-hurdkit/hk-libc-with more-patches)
   (hurdkit-target-variant
    (package
      (inherit hurd-hurdkit)
@@ -695,6 +697,11 @@ toolchain, together with its target inputs."
       (origin
         (inherit (package-source hurd-hurdkit))
         (patches
-         (remove (lambda (patch)
-                   (member (basename patch) %older-headers-patches))
-                 (origin-patches (package-source hurd-hurdkit)))))))))
+         (append
+          (remove (lambda (patch)
+                    (member (basename patch) %older-headers-patches))
+                  (origin-patches (package-source hurd-hurdkit)))
+          more-patches)))))))
+
+(define hurd-hurdkit/hk-libc
+  (hurd-hurdkit/hk-libc-with '()))
