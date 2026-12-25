@@ -29,12 +29,11 @@ compiled by the localedef of that glibc, built for the build machine."
   "Return OS on Hurdkit's parts: KERNEL, by default its GNU Mach for several
 processors, its Hurd and its glibc, the root disk on virtio-blk and the network
 card on virtio-net.  The guest boots with the disk and the card attached so:
-GUIX_ROOT_DISK=virtio-blk and GUIX_NIC=virtio for scripts/guix_vm.sh.
-Changes made to the returned operating system are not in the system it
-boots."
-  ;; virtio-blk last: its menu entry boots the system given to it.  The Hurd
-  ;; is named as built on Hurdkit's glibc, since the boot modules are lowered
-  ;; outside the operating system's transformation.
+GUIX_ROOT_DISK=virtio-blk and GUIX_NIC=virtio for scripts/guix_vm.sh."
+  ;; virtio-blk last: it changes the 'hurd' of what it is given, and its
+  ;; rumpdisk entry boots that.  The Hurd is named as built on Hurdkit's
+  ;; glibc, since the boot modules are lowered outside the operating system's
+  ;; transformation.
   (hurd-virtio-blk-root-operating-system
    (hurd-virtio-net-operating-system
     (operating-system-on-hurdkit-libc
