@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # TAP: check_guest_devices (scripts/haskell_guest.sh) without a guest.  A guest
 # on virtio passes; one with rumpdisk or netdde, or with another disk or network
-# driver, fails.  The process lines are as 'ps' prints them on the Hurd: each
-# column, also the first, begins with a space, and a boot module has no
+# driver, fails.  The console lines are cut from the serial logs of a guest of
+# each kind: virtio-blk has rumpdisk's name, and only what the two drivers say
+# tells them apart.  The process lines are as 'ps' prints them on the Hurd:
+# each column, also the first, begins with a space, and a boot module has no
 # directory in its name.
 set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,11 +21,26 @@ guix_vm() {
 }
 printf '%s\n' "$work/serial.log" > "$work/.serial-current"
 
-virtio_modules=(pci-arbiter acpi 'virtio-blk --next-task=1' ext2fs exec)
-virtio_processes=('     3 ext2fs --readonly' '     7 virtio-blk --next-task=1'
+# What the kernel says of the boot modules, the same with either driver.
+modules=('task loaded: pci-arbiter --host-priv-port=1 --device-master-port=2 --next-task=3'
+         'task loaded: acpi --next-task=1'
+         'task loaded: rumpdisk --next-task=1'
+         'task loaded: ext2fs --readonly'
+         'task loaded: exec')
+virtio_blk=("${modules[@]}"
+            'virtio-blk: bootstrap mode'
+            'virtio-blk: virtio device 1001 at 0000:00:05.0'
+            'virtio-blk: wd0: device up, 2901299200 bytes'
+            'virtio-blk: device server running, entering trivfs loop')
+rumpdisk=("${modules[@]}"
+          'rumpdisk rumpdisk: Initializing Rump block device layer...'
+          '[   1.0000050] ahcisata0 at pci0 dev 31 function 2: vendor 8086 product 2922 (rev. 0x02)'
+          '[   1.1700050] wd0 at atabus0 drive 0')
+virtio_processes=('     3 ext2fs --readonly' '     7 rumpdisk --next-task=1'
                   '    48 /gnu/store/x-virtio/bin/virtio-net --serve')
 
-boot() { printf 'task loaded: %s\r\n' "$@" > "$work/serial.log"; }
+# The serial log ends its lines as a serial console does.
+boot() { printf '%s\r\n' "$@" > "$work/serial.log"; }
 facts() { # interface network-driver process-line...
     {
         echo 'ROOT ext2fs --writable --store-type=typed part:1:device:wd0'
@@ -50,24 +67,32 @@ expect() {
     fi
 }
 
-boot "${virtio_modules[@]}"
+boot "${virtio_blk[@]}"
 facts vnet0 virtio-net "${virtio_processes[@]}"
 expect 'a guest on virtio passes' 0 '^PASS'
 
-boot pci-arbiter acpi 'rumpdisk --next-task=1' ext2fs exec
-facts vnet0 virtio-net '     7 rumpdisk --next-task=1' "${virtio_processes[2]}"
-expect 'a guest with rumpdisk fails' 1 '^FAIL: the guest runs rumpdisk'
-expect 'the boot modules alone give rumpdisk away' 1 '^FAIL: the kernel loaded rumpdisk'
+boot "${rumpdisk[@]}"
+expect 'a guest with rumpdisk fails' 1 '^FAIL: the real rumpdisk started'
+expect 'nothing says that virtio-blk brought up its disk' 1 '^FAIL: virtio-blk brought up no wd0'
 
-boot "${virtio_modules[@]}"
-facts vnet0 virtio-net "${virtio_processes[@]}" '     9 rumpdisk --next-task=1'
-expect 'rumpdisk beside virtio-blk fails' 1 '^FAIL: the guest runs rumpdisk'
+boot "${modules[@]}"
+expect 'a console without the line of the driver fails' 1 '^FAIL: virtio-blk brought up no wd0'
+
+boot "${virtio_blk[@]}" 'rumpdisk rumpdisk: Initializing Rump block device layer...'
+facts vnet0 virtio-net "${virtio_processes[@]}" '     9 /hurd/rumpdisk'
+expect 'rumpdisk beside virtio-blk fails' 1 '^FAIL: the real rumpdisk started'
+expect 'a second disk server fails' 1 '^FAIL: processes named rumpdisk: 2, not one'
+
+boot "${virtio_blk[@]}"
+facts vnet0 virtio-net "${virtio_processes[0]}" "${virtio_processes[2]}"
+expect 'a guest without its disk server fails' 1 '^FAIL: processes named rumpdisk: 0, not one'
 facts vnet0 virtio-net "${virtio_processes[@]}" '    50 /hurd/netdde'
 expect 'a guest with netdde fails' 1 '^FAIL: the guest runs netdde'
 facts eth0 virtio-net "${virtio_processes[@]}"
 expect 'a network stack on another card fails' 1 '^FAIL: pfinet is not on vnet0'
-expect 'a failure shows the processes' 1 'virtio-blk --next-task=1'
-expect 'a failure shows the boot modules' 1 '^boot modules: .*virtio-blk'
+expect 'a failure shows the processes' 1 'rumpdisk --next-task=1'
+expect 'a failure shows the boot modules' 1 '^boot modules: .*rumpdisk'
+expect 'a failure shows what the driver said' 1 '^console: virtio-blk: wd0: device up'
 
 echo '(operating-system %os)' > "$GUIX_OS"
 guest_on_virtio=0
