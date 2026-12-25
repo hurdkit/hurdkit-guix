@@ -45,9 +45,16 @@ done
 skip_systems=
 [[ -f img/keys/root_rsa.pub && -f img/keys/peon_rsa.pub ]] ||
     skip_systems="no img/keys yet (make guix-image creates them)"
+# DECLARATION reads them itself, or one which it loads does.
 reads_keys() {
-    [[ "$1" == guix/hurd64.scm ]] ||
-        grep -q -e 'img/keys' -e '(load "hurd64.scm")' < <(sed 's/;.*//' "$1")
+    local source loaded
+    [[ "$1" != guix/hurd64.scm ]] || return 0
+    source="$(sed 's/;.*//' "$1")"
+    ! grep -q 'img/keys' <<<"$source" || return 0
+    while read -r loaded; do
+        ! reads_keys "guix/$loaded" || return 0
+    done < <(sed -n 's/.*(load "\([^"]*\)").*/\1/p' <<<"$source")
+    return 1
 }
 for system in "${systems[@]}"; do
     if [[ -n "$skip_systems" ]] && reads_keys "$system"; then
