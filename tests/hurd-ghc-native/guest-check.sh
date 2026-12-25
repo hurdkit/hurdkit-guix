@@ -1,8 +1,9 @@
 #!/bin/sh
 # Does the GHC on this system work?  Compiles and runs hello world and a
 # threaded program with several threads, evaluates in GHCi, builds a small
-# package with Cabal's Setup, compiles a Template Haskell splice, and builds a
-# foreign library with Cabal for a C program to load.  Run it inside a guest,
+# package with Cabal's Setup, compiles a Template Haskell splice, builds a
+# foreign library with Cabal for a C program to load, and processes a file with
+# hsc2hs.  Run it inside a guest,
 # as any user, with ghc and a C toolchain on PATH.
 #
 # GHC also evaluates, interprets and runs splices with no C toolchain: the
@@ -207,6 +208,13 @@ int main(int argc, char **argv)
 }
 C
 
+# hsc2hs finds its template beside its own program
+cat >own.hsc <<'HS'
+#include <unistd.h>
+main :: IO ()
+main = print (#{const STDOUT_FILENO} :: Int)
+HS
+
 cat >steps <<'SH'
 # expect WANTED COMMAND...: COMMAND prints exactly WANTED
 expect() {
@@ -290,6 +298,12 @@ splice_step() {
     expect 120 ./splice
 }
 
+hsc2hs_step() {
+    hsc2hs own.hsc
+    ghc -v0 own.hs
+    expect 1 ./own
+}
+
 flib_step() {
     cd flib
     ghc -v0 --make Setup.hs -o setup
@@ -321,6 +335,7 @@ step ghci ghci_step
 step cabal cabal_step
 step splice splice_step
 step flib flib_step
+step hsc2hs hsc2hs_step
 
 if [ -z "$failed" ]; then
     echo "GHC-CHECK PASS"

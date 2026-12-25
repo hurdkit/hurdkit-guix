@@ -1,0 +1,60 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed GPL-3.0-or-later, like GHC itself.
+# getExecutablePath on the Hurd answered with the path which exec was given,
+# made absolute only: ".../bin/./program", a symbolic link, "a/../program".
+# hsc2hs looks for its template two directories above its own program and
+# did not find it.  Resolve the path, as Linux's /proc/self/exe is; fail when
+# the file cannot be named.  Applies after ghc-gnu-hurd.patch.
+#
+Index: ghc-9.10.2/libraries/ghc-internal/src/GHC/Internal/System/Environment/ExecutablePath.hsc
+===================================================================
+--- a/libraries/ghc-internal/src/GHC/Internal/System/Environment/ExecutablePath.hsc
++++ b/libraries/ghc-internal/src/GHC/Internal/System/Environment/ExecutablePath.hsc
+@@ -59,6 +59,14 @@
+ import GHC.Internal.Foreign.C.String
+ import GHC.Internal.Foreign.Marshal.Array
+ import GHC.Internal.System.Posix.Internals
++#if defined(gnu_HOST_OS)
++import GHC.Internal.Control.Exception (bracket, catch, throw)
++import GHC.Internal.Foreign.Marshal.Alloc (free)
++import GHC.Internal.Foreign.Ptr (nullPtr)
++import GHC.Internal.System.IO.Error
++  (doesNotExistErrorType, ioError, isDoesNotExistError, isPermissionError,
++   mkIOError)
++#endif
+ #elif defined(solaris2_HOST_OS)
+ import GHC.Internal.Control.Exception (catch, throw)
+ import GHC.Internal.Data.Functor
+@@ -219,7 +227,31 @@
+                    c_readlink s buf 4096
+             peekFilePathLen (buf,fromIntegral len)
+ 
+-#  if defined(linux_HOST_OS) || defined(gnu_HOST_OS)
++#  if defined(gnu_HOST_OS)
++-- The Hurd's procfs has the path which exec was given, made absolute, with its
++-- ".", ".." and symbolic links left as they were; Linux's names the file.  So
++-- resolve it, and fail rather than answer with another path: realpath(3) fails
++-- when the file has been removed or a directory on the way cannot be searched,
++-- and an entry which does not begin with "/" says that procfs has no path.
++foreign import ccall unsafe "stdlib.h realpath"
++    c_realpath :: CString -> CString -> IO CString
++
++getExecutablePath = do
++    path <- readSymbolicLink "/proc/self/exe"
++    case path of
++      '/' : _ -> withFilePath path $ \name ->
++          bracket (throwErrnoPathIfNull "getExecutablePath" path
++                                        (c_realpath name nullPtr))
++                  free peekFilePath
++      _ -> ioError (mkIOError doesNotExistErrorType "getExecutablePath"
++                              Nothing (Just path))
++
++executablePath = Just (fmap Just getExecutablePath `catch` unknown)
++  where
++    unknown e | isDoesNotExistError e || isPermissionError e = pure Nothing
++              | otherwise = throw e
++
++#  elif defined(linux_HOST_OS)
+ getExecutablePath = readSymbolicLink $ "/proc/self/exe"
+ 
+ executablePath = Just (check <$> getExecutablePath) where

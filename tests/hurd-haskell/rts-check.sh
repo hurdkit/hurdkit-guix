@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build and run the runtime checks: TickerEintr, RtsChecks, the
 # shared-library program, a profiled build, decommit_check.c,
-# map_fixed_race.c, HeapCommit, WaitChurn and FdModes.
+# map_fixed_race.c, HeapCommit, WaitChurn, FdModes and ExePath.
 #
 #   rts-check.sh [GHC]              build and run here
 #   rts-check.sh build GHC OUTDIR   GHC may be a cross compiler
@@ -26,6 +26,7 @@ build() {
        "$here/rts_checks.c" "$here/rts_libmain.c" "$here/decommit_check.c" \
        "$here/map_fixed_race.c" "$here/WaitChurn.hs" "$here/wait_churn.c" \
        "$here/HeapCommit.hs" "$here/heap_commit.c" "$here/FdModes.hs" \
+       "$here/ExePath.hs" "$here/exe_path.c" \
        "$out/" || die 'cannot copy sources'
     cp "$here/rts-check.sh" "$out/" || die 'cannot copy the script'
     cd "$out" || die "cannot enter $out"
@@ -45,6 +46,7 @@ build() {
     "$ghc" -threaded -O2 -fno-omit-yields -rtsopts -outputdir o-churn -o wait-churn \
         WaitChurn.hs wait_churn.c -optl-pthread || die 'wait-churn does not build'
     "$ghc" -outputdir o-modes -o fd-modes FdModes.hs || die 'fd-modes does not build'
+    "$ghc" -outputdir o-exe -o exe-path ExePath.hs exe_path.c || die 'exe-path does not build'
     # profiling needs the compiler's profiling libraries
     rm -f no-profiling
     "$ghc" -prof -fprof-auto -threaded -O2 -fno-omit-yields -rtsopts -outputdir o-prof \
@@ -142,6 +144,7 @@ run() {
         fi
     fi
     one 'RTS fd-modes' 60 ./fd-modes
+    one 'RTS executable-path' 60 ./exe-path "$PWD/exe-path"
     one 'RTS c memory-return' 60 ./decommit
     one 'RTS c partial-release' 60 ./decommit partial
     one 'RTS c recommit' 60 ./decommit recommit

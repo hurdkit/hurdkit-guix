@@ -128,6 +128,12 @@ with "Unable to commit".
 `FdModes.hs`: the mode of a `Handle` made from a descriptor, for a file
 opened each way and for the two ends of a pipe.
 
+`ExePath.hs` with `exe_path.c`: `getExecutablePath` and `executablePath`
+name the program's own file when it is started by an absolute or relative
+path, from `PATH`, through symbolic links, with `.` or `..` in the path or
+from a removed directory, and fail or give nothing when the file has been
+removed or cannot be reached.
+
 A cross compiler needs GNU Mach's and the Hurd's headers for some of the C
 files here: inside a Guix build it has them, elsewhere name their directory
 in `CROSS_C_INCLUDE_PATH`.
