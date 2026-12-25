@@ -82,7 +82,10 @@
         (local-file (hurdkit-patch "ghc-hurd-rdynamic.patch"))
         ;; hurdkit-guix's own: the runtime's linker finds atexit, which glibc
         ;; does not export from its shared object.
-        (local-file (hurdkit-patch "ghc-hurd-linker-atexit.patch"))))
+        (local-file (hurdkit-patch "ghc-hurd-linker-atexit.patch"))
+        ;; hurdkit-guix's own: on the Hurd the runtime's yield also lets a
+        ;; thread of worse priority run.
+        (local-file (hurdkit-patch "ghc-hurd-yield.patch"))))
 
 ;; The cross toolchain for the target: programs named x86_64-pc-gnu-gcc,
 ;; -ld, -ar, -nm, ... on PATH in the build.  Its libc is Hurdkit's glibc,
