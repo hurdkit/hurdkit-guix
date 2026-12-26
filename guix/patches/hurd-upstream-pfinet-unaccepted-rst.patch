@@ -1,0 +1,32 @@
+From 92b00125d58570fed04829ea68275f126a845775 Mon Sep 17 00:00:00 2001
+From: Samuel Thibault <samuel.thibault@ens-lyon.org>
+Date: Wed, 23 Dec 2026 21:51:33 +0100
+Subject: [PATCH] pfinet: force RST on unaccepted connections
+Upstream-commit: 92b00125d58570fed04829ea68275f126a845775 (https://git.savannah.gnu.org/git/hurd/hurd.git)
+
+This is preferrable to letting the client think the server just didn't
+say anything.
+
+This is required by mercurial's test-http-bad-serve
+---
+ pfinet/linux-src/net/ipv4/tcp.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/pfinet/linux-src/net/ipv4/tcp.c b/pfinet/linux-src/net/ipv4/tcp.c
+index 13e57954..da11d588 100644
+--- a/pfinet/linux-src/net/ipv4/tcp.c
++++ b/pfinet/linux-src/net/ipv4/tcp.c
+@@ -1499,8 +1499,12 @@ static void tcp_close_pending (struct sock *sk)
+ 	while(req) {
+ 		struct open_request *iter;
+ 
+-		if (req->sk)
++		if (req->sk) {
++			/* It was not accepted, zap it. */
++			tcp_set_state(req->sk, TCP_CLOSE);
++			tcp_send_active_reset(req->sk);
+ 			tcp_close(req->sk, 0);
++		}
+ 
+ 		iter = req;
+ 		req = req->dl_next;

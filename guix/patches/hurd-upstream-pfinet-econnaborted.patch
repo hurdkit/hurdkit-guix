@@ -1,0 +1,55 @@
+From 10187ba888be6d38753213357f723b4014cde058 Mon Sep 17 00:00:00 2001
+From: Ali Raheem via Bug reports for the GNU Hurd <bug-hurd@gnu.org>
+Date: Thu, 10 Dec 2026 20:46:03 +0000
+Subject: [PATCH] pfinet: Return ECONNABORTED from accept for a reset
+ connection
+Upstream-commit: 10187ba888be6d38753213357f723b4014cde058 (https://git.savannah.gnu.org/git/hurd/hurd.git)
+
+If a connection is reset while in the listen queue, accept on a
+non-blocking listener fails with ENOTCONN.  inet_accept checks for
+TCP_CLOSE only on the blocking path, so the non-blocking path returns
+the closed socket, and make_sockaddr_port then fails with ENOTCONN.
+Tor, for one, closes its listener on that error.
+
+Check for TCP_CLOSE first on both paths, and return ECONNABORTED as
+POSIX specifies.  Blocking listeners used to get ECONNRESET here, they
+now get ECONNABORTED too as on BSD.
+
+* pfinet/linux-src/net/ipv4/af_inet.c (inet_accept): Check for
+TCP_CLOSE before the O_NONBLOCK shortcut.
+Message-ID: <axsPi12QmeTma0fY@SDF.ORG>
+---
+ pfinet/linux-src/net/ipv4/af_inet.c | 13 ++++++++++---
+ 1 file changed, 10 insertions(+), 3 deletions(-)
+
+diff --git a/pfinet/linux-src/net/ipv4/af_inet.c b/pfinet/linux-src/net/ipv4/af_inet.c
+index 0e52a72c..8419dd90 100644
+--- a/pfinet/linux-src/net/ipv4/af_inet.c
++++ b/pfinet/linux-src/net/ipv4/af_inet.c
+@@ -696,6 +696,16 @@ int inet_accept(struct socket *sock, struct socket *newsock, int flags)
+ 	sk2->socket = newsock;
+ 	newsk->socket = NULL;
+ 
++	/*
++	 *	The connection may have been reset while it was waiting
++	 *	in the accept queue.  Report that as ECONNABORTED, as BSD
++	 *	does, for non-blocking listeners too: otherwise the caller
++	 *	gets a closed socket and fails later with ENOTCONN.
++	 */
++	err = -ECONNABORTED;
++	if (sk2->state == TCP_CLOSE)
++		goto do_bad_connection;
++
+ 	if (flags & O_NONBLOCK)
+ 		goto do_half_success;
+ 
+@@ -703,9 +713,6 @@ int inet_accept(struct socket *sock, struct socket *newsock, int flags)
+ 		goto do_full_success;
+ 	if(sk2->err > 0)
+ 		goto do_connect_err;
+-	err = -ECONNABORTED;
+-	if (sk2->state == TCP_CLOSE)
+-		goto do_bad_connection;
+ do_full_success:
+ 	destroy_sock(newsk);
+ 	newsock->state = SS_CONNECTED;

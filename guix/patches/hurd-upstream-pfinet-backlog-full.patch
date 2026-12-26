@@ -1,0 +1,27 @@
+From f9340f45be0b41d64fd1f889e2911bea516ff3de Mon Sep 17 00:00:00 2001
+From: Samuel Thibault <samuel.thibault@ens-lyon.org>
+Date: Wed, 16 Dec 2026 13:11:46 +0100
+Subject: [PATCH] pfinet: Do not let peer think we accept the connexion while
+ the backlog is still full
+Upstream-commit: f9340f45be0b41d64fd1f889e2911bea516ff3de (https://git.savannah.gnu.org/git/hurd/hurd.git)
+
+This allows listen() to control how many syn/ack we have started to
+answer.
+---
+ pfinet/linux-src/net/ipv4/tcp_ipv4.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/pfinet/linux-src/net/ipv4/tcp_ipv4.c b/pfinet/linux-src/net/ipv4/tcp_ipv4.c
+index ac55547a..e45736d2 100644
+--- a/pfinet/linux-src/net/ipv4/tcp_ipv4.c
++++ b/pfinet/linux-src/net/ipv4/tcp_ipv4.c
+@@ -1283,6 +1283,9 @@ int tcp_v4_conn_request(struct sock *sk, struct sk_buff *skb, __u32 isn)
+ 		BACKLOG(sk)++;
+ 	}
+ 
++	if (sk->ack_backlog > sk->max_ack_backlog)
++		goto dropbacklog;
++
+ 	req = tcp_openreq_alloc();
+ 	if (req == NULL) {
+ 		goto dropbacklog;
