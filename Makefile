@@ -123,6 +123,14 @@ haskell-daemon-use-check:
 haskell-probe-check:
 	@bash scripts/haskell_probe_check.sh
 
+# --- netdde on a Hurd guest with a 64-bit BAR above 4 GiB: the BARs
+# keep their addresses, and data moves over e1000. ---
+
+.PHONY: netdde-check
+
+netdde-check:
+	@bash scripts/netdde_check.sh
+
 # --- The niri platform guest (guix/hurd64-platform.scm) and its tests. ---
 
 .PHONY: stage1-check

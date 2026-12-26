@@ -14,6 +14,17 @@
 (define %gnumach-hurdkit-commit "53523ade63aa6a87dc96b2c018654e6b2682a62e")
 (define %hurd-hurdkit-commit "cba3c3024599405cfd29d1859e57f1b5722a8b04")
 
+;; The DDE sources come from the "dde" branch of the Hurd incubator:
+;; libddekit, which the Hurd builds, and the Linux glue that netdde
+;; builds.  goonix has an older commit of it, whose netdde writes 0 into every
+;; 64-bit BAR above 4 GiB, which takes that device away from its driver, and can
+;; go to sleep with received packets left.  The patch brings both directories to
+;; the state of the branch.
+(define dde-sources-hurdkit
+  (origin
+    (inherit (car (assoc-ref (package-native-inputs hurd) "dde-sources")))
+    (patches (list (hurdkit-patch "dde-upstream.patch")))))
+
 (define-public gnumach-hurdkit
   (package
     (inherit gnumach)
@@ -97,9 +108,27 @@
                        "hurd-bpf-opcodes.patch"
                        "hurd-task-max-priority.patch"
                        "hurd-vm-page-read-if-present.patch"))))))
+    (native-inputs
+     (modify-inputs (package-native-inputs hurd)
+       (replace "dde-sources" dde-sources-hurdkit)))
     (arguments
      (substitute-keyword-arguments (package-arguments hurd)
        ;; With make -j, utils/ of this source intermittently fails: "No
        ;; rule to make target 'auth_requestUser.stamp'".
        ((#:parallel-build? _ #t) #f)))
     (synopsis "The Hurd from Hurdkit's branch, at a pinned commit")))
+
+(define-public (netdde-with-hurd new-hurd)
+  "Return netdde linked with NEW-HURD's libddekit and built from the DDE
+sources NEW-HURD was built from, so that the two halves match."
+  (package
+    (inherit netdde)
+    (name "netdde-hurdkit")
+    (inputs
+     (modify-inputs (package-inputs netdde)
+       (replace "hurd" new-hurd)))
+    (native-inputs
+     (modify-inputs (package-native-inputs netdde)
+       (replace "dde-sources"
+         (car (assoc-ref (package-native-inputs new-hurd)
+                         "dde-sources")))))))

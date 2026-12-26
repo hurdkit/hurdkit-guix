@@ -1,6 +1,7 @@
 ;;; Hurd guests that run another Hurd or GNU Mach than goonix's default.
 (define-module (hurdkit system)
   #:use-module (gnu packages hurd)
+  #:use-module (hurdkit packages hurd)
   #:use-module (gnu services)
   #:use-module (gnu services base)
   #:use-module (gnu services hurd)
@@ -91,9 +92,9 @@ services of goonix's Hurd systems that name one."
 
 (define* (operating-system-with-hurd os new-hurd #:key (kernel #f))
   "Return OS running NEW-HURD instead of its Hurd, and KERNEL if given.
-The boot servers, pfinet, the console, getty and login, and the Hurd's
-commands in the system profile all come from NEW-HURD, so that one Hurd
-runs in the guest."
+The boot servers, pfinet, the console, getty and login, netdde, and the
+Hurd's commands in the system profile all come from NEW-HURD, so that one
+Hurd runs in the guest."
   (operating-system
     (inherit os)
     (kernel (or kernel (operating-system-kernel os)))
@@ -112,9 +113,14 @@ runs in the guest."
             ;; is the field above, that is NEW-HURD.
             (old? (lambda (package)
                     (or (eq? package (@ (gnu packages hurd) hurd))
-                        (eq? package (operating-system-hurd os))))))
+                        (eq? package (operating-system-hurd os)))))
+            (with-netdde (map (lambda (package)
+                                (if (eq? package netdde)
+                                    (netdde-with-hurd new-hurd)
+                                    package))
+                              declared)))
        (if (any old? declared)
            (map (lambda (package)
                   (if (old? package) new-hurd package))
-                declared)
-           (append declared (list new-hurd)))))))
+                with-netdde)
+           (append with-netdde (list new-hurd)))))))

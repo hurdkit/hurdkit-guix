@@ -693,6 +693,7 @@ when its checks pass and prints what failed otherwise.
 | The guest with Hurdkit's GNU Mach and Hurd | `GUIX_DIR=$PWD/img/guix-hurdkit GUIX_SSH_PORT=2225 GUIX_OS=$PWD/guix/hurd64-hurdkit.scm bash scripts/guix_vm.sh image`, then `start`, `ssh root ps -ef` and `stop` the same way |
 | The platform guest's tests | `make stage1-check` |
 | The Wayland guest's tests | `make stage2-check` |
+| netdde keeps a 64-bit BAR above 4 GiB and moves data | `make netdde-check` |
 | The driver matrices | `make guix-virtio-test guix-virtio-balloon-test guix-virtio-blk-test guix-virtio-net-test` (see G20 for the first) |
 | The graphics gate | `make stage0-check` |
 | The Haskell daemon used as a system uses it (`guix/hurd64-haskell-direct.scm`) | `make haskell-daemon-use-check` (`HASKELL_USE_PARTS` selects parts; see `tests/hurd-haskell-daemon-use/README.md`) |

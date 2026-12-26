@@ -49,7 +49,8 @@ The HURD package supplies settrans and pfinet."
    (inherit os)
    (packages (cons hurdkit-virtio
                    (filter (lambda (package)
-                             (not (equal? (package-name package) "netdde")))
+                             (not (string-prefix? "netdde"
+                                                  (package-name package))))
                            (operating-system-packages os))))
    (services
     (cons (simple-service 'hurdkit-virtio-net activation-service-type
