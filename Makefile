@@ -115,6 +115,21 @@ haskell-daemon-check:
 haskell-daemon-use-check:
 	@bash scripts/haskell_daemon_use_check.sh
 
+# --- GHC's own test suites: cross-built by ghc-for-hurd, run in the guest of
+# guix/hurd64-haskell-direct.scm (or on the host for ghc-suite-linux).  See
+# tests/hurd-ghc-suite/README.md. ---
+
+.PHONY: ghc-suite-check ghc-suite-linux ghc-suite-full
+
+ghc-suite-check:
+	@bash scripts/ghc_suite_check.sh
+
+ghc-suite-linux:
+	@bash scripts/ghc_suite_check.sh linux
+
+ghc-suite-full:
+	@GHC_SUITES=all GHC_WAYS=all GHC_GROUP_TIMEOUT=43200 bash scripts/ghc_suite_check.sh
+
 # --- The Haskell probe guest (guix/hurd64-haskell-probe.scm): builds
 # the image, boots it and runs the runtime probe under the VM-limit
 # launcher. ---

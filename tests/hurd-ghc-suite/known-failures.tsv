@@ -1,0 +1,18 @@
+# GHC testsuite failures expected on the Hurd guest gate (make ghc-suite-check).
+# Columns: GROUP <TAB> TEST <TAB> WAY <TAB> WHY
+# WHY begins with "Linux too: " (seen in the Linux control with the same
+# compiler version, ways and capabilities), names an open request which mends
+# it (hurdkit/...#N), or begins with "open: " for a Hurd fault with no open
+# request yet.  A line beginning with "sometimes" names an intermittent
+# failure: excused when it fails and not named when it passes.  A line
+# beginning with "skip" omits exactly that test in that way through the
+# driver's own omit_ways option (counted as skipped, never as passed).
+# Both IOManager lines below (the skip of way normal and the timeout row of way
+# threaded1) go once the libpipe fix (pipe_pair_select) and the GNU Mach wait
+# fixes (hurdkit/gnumach#60 and the page-wait wake-up, hurdkit/gnumach#82) are in
+# Hurdkit and pinned in this guest.
+base	listThreads1	threaded1	Linux too: bad stdout, listThreads lists the runtime's own threads beside the main one
+rts	list_threads_and_misc_roots	threaded1	Linux too: the test's C helper fails to compile with GCC 14's incompatible-pointer-types error in UNTAG_CLOSURE and get_itbl
+skip	rts	IOManager	normal	hurdkit/hurd#92: kills the server of the pipes on the pinned Hurd (pflocal libpipe pipe_pair_select fault; a program waiting for reading and writing on the same socket kills pflocal and every session with it); remove this row once the guest pin carries the libpipe fix
+rts	IOManager	threaded1	hurdkit/gnumach#60: a wait of 0.1 ms ends after 10 to 20 ms on the present GNU Mach (hurdkit/gnumach#60 and what follows it); test times out at upstream's limit
+sometimes	base	T17912	threaded1	open: an interrupted open of a FIFO now and then ends only after a second; not seen with the open requests merged

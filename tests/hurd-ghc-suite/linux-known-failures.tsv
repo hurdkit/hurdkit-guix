@@ -1,0 +1,7 @@
+# GHC testsuite failures expected on the Linux host gate (make ghc-suite-linux).
+# Same column and WHY format as known-failures.tsv; "Linux too: " marks a
+# failure seen on both Linux and the Hurd, "open: " a failure of this GHC
+# release and toolchain on Linux itself.
+rts	list_threads_and_misc_roots	threaded1	open: the test's C helper fails to compile with GCC 14's incompatible-pointer-types error in UNTAG_CLOSURE and get_itbl
+base	listThreads1	threaded1	open: bad stdout, listThreads lists the runtime's own threads beside the main one
+sometimes	rts	IOManager	threaded1	open: intermittent recvFullBufPtcl: unexpected blocking under load in IOManager(threaded1) on this GHC 9.10.2 release and toolchain
