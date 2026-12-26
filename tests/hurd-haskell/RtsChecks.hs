@@ -18,6 +18,10 @@
 --   fd-states       waits on descriptors past 256: for writing, for the end
 --                   of a pipe, and (non-threaded runtime) on a descriptor
 --                   closed before the runtime looks at it
+--   fd-beside       waits end beside a descriptor which is ready every time
+--                   and beside one closed under its wait, a wait for a number
+--                   which is no descriptor is refused, and the program is not
+--                   busy afterwards (threaded runtime)
 --   idle-gc         an idle program collects and runs finalizers
 --                   (threaded runtime, run with +RTS -I0.3)
 --   no-idle-gc      it does not with +RTS -I0, so idle-gc measures the
@@ -50,6 +54,8 @@ import Foreign hiding (void)
 import Foreign.C
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Conc (getNumProcessors)
+import GHC.Event (Lifetime (..), evtRead, getSystemEventManager, registerFd,
+                  unregisterFd)
 import GHC.IO.Exception (IOException (..))
 import System.Environment
 import System.Exit
@@ -78,6 +84,8 @@ foreign import ccall unsafe "rc_ack" ack :: IO ()
 foreign import ccall unsafe "rc_start_pinger"
   startPinger :: CInt -> CInt -> CInt -> IO CInt
 foreign import ccall unsafe "rc_pinger_result" pingerResult :: IO CInt
+foreign import ccall unsafe "rc_poll_reports_closed"
+  pollReportsClosed :: IO CInt
 
 -- | A verdict and what was measured.
 type Verdict = (Bool, String)
@@ -273,9 +281,14 @@ pipeAt n = do
 -- | Start a wait and give it time to begin.  The action returned gives how
 -- it ended, or Nothing if it has not after five seconds.
 waiting :: IO () -> IO (IO (Maybe (Either SomeException ())))
-waiting act = do
+waiting = waitingIn forkIO
+
+-- | The same with the thread made by the given function.
+waitingIn :: (IO () -> IO ThreadId) -> IO ()
+          -> IO (IO (Maybe (Either SomeException ())))
+waitingIn fork act = do
   box <- newEmptyMVar
-  _ <- forkIO (try act >>= putMVar box)
+  _ <- fork (try act >>= putMVar box)
   threadDelay 100000
   pure (timeout 5000000 (takeMVar box))
 
@@ -332,6 +345,69 @@ descriptorStates = do
        , unwords [ "writable=" ++ show (writable == Just ())
                  , "woken-at-end=" ++ show woken
                  , closed ] )
+
+-- | Two pipes are waited for beside a descriptor which poll reports each
+-- time it is asked: one whose callback leaves its byte unread, and one which
+-- is closed under its wait with a plain close.  base tells programs to use
+-- closeFdWith, so that the first waiter hears of it, but the others must not
+-- suffer from it.  The second is tried only where poll itself reports such a
+-- number, for the I/O manager cannot know otherwise.  Each capability has an
+-- I/O manager of its own, so everything stays on one.
+descriptorBeside :: IO Verdict
+descriptorBeside = do
+  box <- newEmptyMVar
+  _ <- forkOn 0 (try beside >>= putMVar box)
+  takeMVar box >>= either (\(e :: SomeException) -> throwIO e) pure
+  where
+    beside = do
+      -- every pipe now, so that the closed number is not given out again
+      (ready, fill) <- createPipe
+      (first, feedFirst) <- createPipe
+      (closing, _) <- createPipe
+      (second, feedSecond) <- createPipe
+      manager <- getSystemEventManager >>= maybe (fail "no I/O manager") pure
+      calls <- newIORef (0 :: Int)
+      feed fill
+      key <- registerFd manager
+               (\_ _ -> atomicModifyIORef' calls (\n -> (n + 1, ())))
+               ready evtRead MultiShot
+      besideReady <- endsAfter first (feed feedFirst)
+      unregisterFd manager key
+      called <- readIORef calls
+      reported <- pollReportsClosed
+      (closedToo, closed) <-
+        if reported == 0
+          then pure (True, "beside-closed=not-tried")
+          else do
+            _ <- waitingIn (forkOn 0) (threadWaitRead closing)
+            closeFd closing
+            besideClosed <- endsAfter second (feed feedSecond)
+            noDescriptor <-
+              join (waitingIn (forkOn 0) (threadWaitRead closing))
+            before <- cpuMicros
+            threadDelay 1000000
+            used <- subtract before <$> cpuMicros
+            let Errno badDescriptor = eBADF
+                refused = case noDescriptor of
+                  Just (Left e) | Just io <- fromException e ->
+                    ioe_errno io == Just badDescriptor
+                  _ -> False
+            pure ( besideClosed && refused && used < 250000
+                 , unwords [ "beside-closed=" ++ show besideClosed
+                           , "no-descriptor-refused=" ++ show refused
+                           , "cpu-ms-in-1s=" ++ show (used `div` 1000) ] )
+      pure ( called > 0 && besideReady && closedToo
+           , unwords [ "beside-ready=" ++ show besideReady
+                     , "callbacks=" ++ show called
+                     , closed ] )
+    feed :: Fd -> IO ()
+    feed fd = with (1 :: Word8) $ \byte -> void (fdWriteBuf fd byte 1)
+    -- a wait for the descriptor which ends once the action has run
+    endsAfter :: Fd -> IO () -> IO Bool
+    endsAfter fd act = do
+      ended <- waitingIn (forkOn 0) (threadWaitRead fd)
+      act
+      maybe False (either (const False) (const True)) <$> ended
 
 -- | Whether a finalizer ran while the program only waited.
 ranWhileIdle :: IO Bool
@@ -440,6 +516,7 @@ checks =
   , ("fds", descriptors 400)
   , ("fd-closed", descriptorClosed)
   , ("fd-states", descriptorStates)
+  , ("fd-beside", descriptorBeside)
   , ("idle-gc", idleGC True)
   , ("no-idle-gc", idleGC False)
   , ("idle-gc-short-tick", idleGC True)

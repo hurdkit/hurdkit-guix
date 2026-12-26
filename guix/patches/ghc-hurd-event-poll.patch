@@ -1,0 +1,49 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed BSD-3-Clause, like the library it changes.
+#
+# The I/O manager of the threaded runtime waits with poll where there is
+# neither epoll nor kqueue, as on the Hurd.  Two faults in that part, neither
+# of them the Hurd's:
+#
+# - Of several descriptors which are ready at once it served the first and
+#   left the others to the next poll.  A descriptor which is ready every time,
+#   because its callback does not read everything or because it was closed,
+#   kept all behind it waiting for ever; and N descriptors which got ready
+#   together took N calls of poll, each asking about every descriptor.
+#
+# - It did not know POLLNVAL.  A wait for a number which is no descriptor, or
+#   is none any more, did not end, and the I/O manager polled without a pause.
+#   Now such a wait ends with the error for a bad descriptor, as closeFdWith
+#   ends it; epoll refuses such a number when the wait begins.
+#
+--- a/libraries/ghc-internal/src/GHC/Internal/Event/Poll.hsc
++++ b/libraries/ghc-internal/src/GHC/Internal/Event/Poll.hsc
+@@ -97,7 +97,7 @@
+       if r /= 0
+         then do f (pfdFd e) (toEvent r)
+                 let i' = i + 1
+-                return (i', i' == n)
++                return (i', i' /= n)
+         else return (i, True)
+   return (fromIntegral n)
+   where
+@@ -166,6 +166,7 @@
+  , pollOut   = POLLOUT
+  , pollErr   = POLLERR
+  , pollHup   = POLLHUP
++ , pollNval  = POLLNVAL
+  }
+ 
+ fromEvent :: E.Event -> Event
+@@ -176,8 +177,9 @@
+             | otherwise         = 0
+ 
+ toEvent :: Event -> E.Event
+-toEvent e = remap (pollIn .|. pollErr .|. pollHup)  E.evtRead `mappend`
+-            remap (pollOut .|. pollErr .|. pollHup) E.evtWrite
++toEvent e = remap (pollIn .|. pollErr .|. pollHup .|. pollNval)  E.evtRead `mappend`
++            remap (pollOut .|. pollErr .|. pollHup .|. pollNval) E.evtWrite `mappend`
++            remap pollNval E.evtClose
+   where remap evt to
+             | e .&. evt /= 0 = to
+             | otherwise      = mempty

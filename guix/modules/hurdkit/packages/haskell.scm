@@ -88,7 +88,10 @@
         (local-file (hurdkit-patch "ghc-hurd-linker-atexit.patch"))
         ;; hurdkit-guix's own: on the Hurd the runtime's yield also lets a
         ;; thread of worse priority run.
-        (local-file (hurdkit-patch "ghc-hurd-yield.patch"))))
+        (local-file (hurdkit-patch "ghc-hurd-yield.patch"))
+        ;; hurdkit-guix's own: the I/O manager's poll part, which the Hurd
+        ;; uses, serves every ready descriptor and ends waits for bad ones.
+        (local-file (hurdkit-patch "ghc-hurd-event-poll.patch"))))
 
 ;; The cross toolchain for the target: programs named x86_64-pc-gnu-gcc,
 ;; -ld, -ar, -nm, ... on PATH in the build.  Its libc is Hurdkit's glibc,
