@@ -183,3 +183,17 @@ long rc_cpu_us(void)
   return (use.ru_utime.tv_sec + use.ru_stime.tv_sec) * 1000000L
          + use.ru_utime.tv_usec + use.ru_stime.tv_usec;
 }
+
+/* Whether poll reports a number which is no descriptor.  */
+int rc_poll_reports_closed(void)
+{
+    int ends[2];
+    struct pollfd closed = { .events = POLLIN };
+
+    if (pipe(ends) != 0)
+        return 0;
+    close(ends[0]);
+    close(ends[1]);
+    closed.fd = ends[0];
+    return poll(&closed, 1, 0) == 1 && (closed.revents & POLLNVAL) != 0;
+}

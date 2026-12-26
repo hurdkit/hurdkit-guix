@@ -117,7 +117,7 @@ run() {
     one 'TICKER-ALL' 120 ./ticker-threaded +RTS "-N$caps" -RTS
     one 'TICKER-ALL' 120 ./ticker-single
     for check in spread safe-load signals timers register-delay fds-small fds fd-states \
-            idle-cpu thread-ids; do
+            fd-beside idle-cpu thread-ids; do
         one "RTS threaded $check" 60 ./rts-threaded "$check" +RTS "-N$caps" -RTS
     done
     one 'RTS threaded idle-gc' 60 ./rts-threaded idle-gc +RTS "-N$caps" -I0.3 -RTS
