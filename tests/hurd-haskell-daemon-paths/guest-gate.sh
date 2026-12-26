@@ -111,23 +111,30 @@ case "$version_line" in
     "guix-daemon (GNU Guix) 0"*) pass "service program answers --version as the Haskell daemon" ;;
     *) fail "service program did not answer as the Haskell daemon: $version_line" ;;
 esac
-# Capability evidence: the binary the service runs, with its baked
-# -with-rtsopts=-N, reports the -N it resolves to from this guest's online
-# processor count; and +RTS --info names the baked flag.
+# Capability evidence: the baked options of the binary which the service runs
+# ask for the online processors, with -N or, up to a limit, with -maxN, and not
+# for a fixed number.  +RTS --info names the options, and +RTS -s the number
+# which they come to in this guest.
 info_line="$(timeout 60 "$bin" --version +RTS --info -RTS 2>&1 | grep -F 'Flag -with-rtsopts' || true)"
 echo "rts flag: $info_line"
 case "$info_line" in
-    *-N*) pass "baked RTS flag asks for -N (capabilities = online processors)" ;;
-    *) fail "baked RTS flag does not name -N: $info_line" ;;
+    *-N[0-9]*) fail "baked RTS flags ask for a fixed number of capabilities: $info_line" ;;
+    *-N* | *-maxN[1-9]*) pass "baked RTS flags ask for the online processors (-N or -maxN)" ;;
+    *) fail "baked RTS flags name neither -N nor -maxN: $info_line" ;;
 esac
+cap_limit="$(sed -n 's/.*-maxN\([0-9][0-9]*\).*/\1/p' <<<"$info_line")"
+expect_caps="$EXPECT_CPUS"
+if [ -n "$cap_limit" ] && [ -n "$expect_caps" ] && [ "$expect_caps" -gt "$cap_limit" ]; then
+    expect_caps="$cap_limit"
+fi
 tasks_line="$(timeout 60 "$bin" --version +RTS -s -RTS 2>&1 | grep -E '^ *TASKS:' || true)"
 echo "rts tasks: $tasks_line"
 resolved_n="$(sed -n 's/.*using -N\([0-9][0-9]*\)).*/\1/p' <<<"$tasks_line")"
-echo "capabilities (-N resolved by the same binary): ${resolved_n:-unknown}"
-if [ -n "$EXPECT_CPUS" ] && [ "$resolved_n" = "$EXPECT_CPUS" ]; then
-    pass "the Haskell daemon binary resolves -N to $resolved_n (the guest's $EXPECT_CPUS cpus)"
+echo "capabilities (of the same binary, started here): ${resolved_n:-unknown}"
+if [ -n "$expect_caps" ] && [ "$resolved_n" = "$expect_caps" ]; then
+    pass "the Haskell daemon binary takes $resolved_n capabilities on the guest's $EXPECT_CPUS cpus"
 else
-    fail "the Haskell daemon binary resolves -N to '${resolved_n:-unknown}', expected $EXPECT_CPUS"
+    fail "the Haskell daemon binary takes '${resolved_n:-unknown}' capabilities, expected $expect_caps"
 fi
 if ask "$GATE/ask-idle.txt"; then
     cat "$GATE/ask-idle.txt"

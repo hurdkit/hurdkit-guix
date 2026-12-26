@@ -49,9 +49,10 @@ outputs cannot satisfy a later check.
    `GATE_EXPECT_CPUS` (the vCPUs the guest was booted with).
 2. Service identity: the service command is the direct Haskell daemon
    package, resolves to the Haskell daemon binary, answers `--version`
-   as the Haskell daemon; the binary's baked RTS flag is `-N` and the
-   same binary resolves `-N` to the guest's processor count (`+RTS -s`
-   `TASKS:` line); operation 85 reports the daemon's pid; when procfs
+   as the Haskell daemon; the binary's baked RTS flags ask for the online
+   processors (`-N`, or `-maxN` with a limit) and the same binary takes that
+   many capabilities in the guest (`+RTS -s` `TASKS:` line); operation 85
+   reports the daemon's pid; when procfs
    shows that pid, its task has more threads than one.  A note says so
    if procfs omits it.
 3. Archive key: the guest's key pair exists (generated with `guix

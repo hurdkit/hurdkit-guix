@@ -9,10 +9,11 @@
 # on Hurdkit's GNU Mach and Hurd (two processors built into the kernel;
 # boot it with GUIX_CPUS=2, or 1 for the single-CPU pass).
 #
-# What is proven about capabilities: the Haskell daemon binary is built
-# -with-rtsopts=-N and resolves -N from the online processor count.  The
-# guest gate reads that from the same binary the service runs (+RTS --info
-# for the baked flag, +RTS -s TASKS for the resolved -N) and, when procfs
+# What is proven about capabilities: the Haskell daemon binary is built with
+# runtime options which take the number of capabilities from the online
+# processors (-N, or -maxN with a limit).  The guest gate reads that from the
+# same binary the service runs (+RTS --info for the baked options, +RTS -s
+# TASKS for the number they come to) and, when procfs
 # shows the daemon, from its task's thread count; the service's own session
 # report gives its pid.  GNU Mach keeps the processors other than the boot
 # processor in a separate processor set unless a task is moved there, so a
