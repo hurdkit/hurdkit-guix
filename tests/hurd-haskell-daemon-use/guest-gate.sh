@@ -3,7 +3,7 @@
 # guest against its running guix-daemon service (the Haskell daemon of
 # guix/hurd64-haskell-direct.scm), one part per call:
 #
-#   guest-gate.sh substitutes | package | gc | restart
+#   guest-gate.sh substitutes | package | gc | restart | slots | wal
 #
 # Environment: GATE_BASE (directory holding client.scm; /tmp/hs-use),
 # GATE_NONCE (unique per run and part; names the gate derivations so that no
@@ -11,13 +11,15 @@
 #   substitutes  SUBST_URL, ITEM_NAME, ITEM_HEX, ITEM_PATH, ITEM_TEXT and
 #                the server's public key in GATE_BASE/publish.pub
 #   package      PACKAGE (hello); its inputs are already in the store
+#   slots, wal   run their own daemon from GATE_SYSTEM_BIN/PATH on private
+#                stores and sockets, never touching the guest's service
 # GATE_SYSTEM_BIN names the directory of the system's programs.
 #
 # Prints PASS:/FAIL: lines and ends with "PART-RESULT <part> PASS" or
 # "PART-RESULT <part> FAIL".  Exit status 0 only if every check passed.
 set -u
 
-PART="${1:?usage: guest-gate.sh substitutes|package|gc|restart}"
+PART="${1:?usage: guest-gate.sh substitutes|package|gc|restart|slots|wal}"
 GATE_BASE="${GATE_BASE:-/tmp/hs-use}"
 NONCE="${GATE_NONCE:?GATE_NONCE not set}"
 CLIENT="$GATE_BASE/client.scm"
@@ -491,16 +493,266 @@ part_restart() {
     pid_alive "$builder_pid" && kill -9 "$builder_pid" 2>/dev/null
 }
 
+# --- Parts run against their own daemon instances --------------------------
+# Both parts start guix-daemon from the system profile on stores, state
+# directories and sockets of their own under GATE, so the guest's service is
+# never touched.
+
+td_dirs=""
+
+# stop_test_daemon DIR: stop the daemon whose pid is in DIR/pid and any
+# builders its tests left behind (recorded in DIR/work/pid-*).
+stop_test_daemon() {
+    local dir="$1" pid="" i=0 b
+    [ -f "$dir/pid" ] && pid="$(cat "$dir/pid" 2>/dev/null)"
+    if [ -n "$pid" ] && pid_alive "$pid"; then
+        kill -TERM "$pid" 2>/dev/null || true
+        while [ "$i" -lt 20 ] && pid_alive "$pid"; do
+            i=$((i + 1))
+            sleep 1
+        done
+        kill -9 "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    fi
+    rm -f "$dir/pid" "$dir/sock"
+    for f in "$dir"/work/pid-*; do
+        [ -f "$f" ] || continue
+        b="$(cat "$f" 2>/dev/null)"
+        [ -n "$b" ] && kill -9 "$b" 2>/dev/null || true
+    done
+}
+
+stop_all_test_daemons() {
+    local d
+    for d in $td_dirs; do
+        stop_test_daemon "$d"
+    done
+    td_dirs=""
+}
+
+# start_test_daemon DIR SOCK LIMIT: start TEST_DAEMON on DIR with limit LIMIT
+# and socket SOCK.  Succeeds once SOCK exists (created after start-up opened
+# the database).
+start_test_daemon() {
+    local dir="$1" sock="$2" limit="$3" n=0
+    mkdir -p "$dir/store" "$dir/db" "$dir/var" "$dir/etc" "$dir/cache" "$dir/work"
+    chmod 1777 "$dir/work"
+    rm -f "$sock"
+    env -u LISTEN_FDS -u LISTEN_PID \
+        NIX_STORE_DIR="$dir/store" \
+        GUIX_DATABASE_DIRECTORY="$dir/db" \
+        GUIX_STATE_DIRECTORY="$dir/var" \
+        GUIX_DAEMON_SOCKET="$sock" \
+        GUIX_LOG_DIRECTORY="$dir/var/log/guix" \
+        GUIX_CONFIGURATION_DIRECTORY="$dir/etc" \
+        XDG_CACHE_HOME="$dir/cache" \
+        "$TEST_DAEMON" --disable-chroot --no-substitutes --no-offload \
+        --max-jobs="$limit" --build-users-group="" --listen="$sock" \
+        > "$dir/daemon.log" 2>&1 &
+    local pid=$!
+    echo "$pid" > "$dir/pid"
+    while [ "$n" -lt 60 ]; do
+        [ -S "$sock" ] && return 0
+        pid_alive "$pid" || return 1
+        n=$((n + 1))
+        sleep 1
+    done
+    return 1
+}
+
+# start_test_ready DIR SOCK: start_test_daemon DIR SOCK 1, then wait until a
+# client round trip is answered.
+start_test_ready() {
+    local dir="$1" sock="$2" n=0
+    start_test_daemon "$dir" "$sock" 1 || return 1
+    while [ "$n" -lt 30 ]; do
+        if tcli "$sock" "$dir/store" 20 ask > "$dir/ready.log" 2>&1; then
+            return 0
+        fi
+        pid_alive "$(cat "$dir/pid" 2>/dev/null)" || return 1
+        n=$((n + 1))
+        sleep 1
+    done
+    return 1
+}
+
+# tcli SOCK STORE SECONDS [ARGS...]: client.scm against a test daemon, with
+# a time limit of SECONDS.  Calls guix directly so timeout runs it.
+tcli() {
+    local sock="$1" store="$2" limit="$3"; shift 3
+    timeout "$limit" env GUIX_DAEMON_SOCKET="$sock" NIX_STORE_DIR="$store" \
+        HOME="$GATE/home" GUILE_AUTO_COMPILE=0 \
+        guix repl -q -- "$CLIENT" "$@"
+}
+
+part_slots() {
+    TEST_DAEMON="$(command -v guix-daemon 2>/dev/null || true)"
+    if [ -z "$TEST_DAEMON" ] || [ ! -x "$TEST_DAEMON" ]; then
+        fail "no executable guix-daemon in the guest's PATH for slots"
+        return
+    fi
+    note "testing daemon $TEST_DAEMON"
+    td_dirs="$GATE/td-turns $GATE/td-limit"
+    trap stop_all_test_daemons EXIT
+
+    local d="$GATE/td-turns" s="$GATE/s-turns.sock" rc=1
+    if start_test_ready "$d" "$s"; then
+        pass "test daemon for turns serves its own store with limit 1"
+        tcli "$s" "$d/store" 240 slots-turns "$d/work" > "$GATE/turns.log" 2>&1
+        rc=$?
+        cat "$GATE/turns.log"
+    else
+        tail -n 20 "$d/daemon.log" "$d/ready.log" 2>/dev/null
+        fail "test daemon for turns did not start and serve its own store"
+    fi
+    if [ "$rc" = 0 ] && grep -q '^SLOTS-TURNS-OK$' "$GATE/turns.log"; then
+        pass "clients with limit 1 take turns for build slots"
+    else
+        fail "clients with limit 1 did not take turns for build slots (exit $rc)"
+    fi
+    stop_test_daemon "$d"
+
+    d="$GATE/td-limit" s="$GATE/s-limit.sock"
+    rc=1
+    if start_test_ready "$d" "$s"; then
+        tcli "$s" "$d/store" 240 slots-limit "$d/work" > "$GATE/limit.log" 2>&1
+        rc=$?
+        cat "$GATE/limit.log"
+    else
+        tail -n 20 "$d/daemon.log" "$d/ready.log" 2>/dev/null
+    fi
+    if [ "$rc" = 0 ] && grep -q '^SLOTS-LIMIT-OK$' "$GATE/limit.log"; then
+        pass "two clients with limit 1 build one at a time after another client's limit 4 ended"
+    else
+        fail "two clients with limit 1 did not build one at a time after another client's limit 4 ended (exit $rc)"
+    fi
+    stop_all_test_daemons
+    trap - EXIT
+}
+
+# journal_versions DB: print the two version bytes at offsets 18 and 19.
+journal_versions() {
+    od -An -tu1 -j18 -N2 "$1" 2>/dev/null | tr -s ' ' ' ' | sed 's/^ //; s/ $//'
+}
+
+part_wal() {
+    TEST_DAEMON="$(command -v guix-daemon 2>/dev/null || true)"
+    if [ -z "$TEST_DAEMON" ] || [ ! -x "$TEST_DAEMON" ]; then
+        fail "no executable guix-daemon in the guest's PATH for wal"
+        return
+    fi
+    note "testing daemon $TEST_DAEMON"
+    local d="$GATE/td-wal" sock="$GATE/s-wal.sock" db="$GATE/td-wal/db/db.sqlite"
+    local item="" ready="$GATE/wal-writer-ready" writer_pid="" n=0 versions after_versions log_gone="no" brc=1
+    td_dirs="$d"
+    trap stop_all_test_daemons EXIT
+
+    mkdir -p "$d/db" "$d/store"
+
+    # A writer with shared memory leaves a committed item in the log alone,
+    # then is killed so its close cannot set the mode back.  No timeout
+    # wrapper here: exec replaces the subshell so writer_pid is guile itself
+    # and SIGKILL reaches it, not a wrapper which would leave it running.
+    (
+        exec env GUIX_DAEMON_SOCKET="$sock" NIX_STORE_DIR="$d/store" \
+            HOME="$GATE/home" GUILE_AUTO_COMPILE=0 \
+            guix repl -q -- "$CLIENT" \
+            wal-leave "$db" "$d/store" "hs-use-wal-$NONCE" "wal-kept-$NONCE" "$ready"
+    ) > "$GATE/wal-writer.log" 2>&1 &
+    writer_pid=$!
+    if ! wait_file "$ready" 60; then
+        cat "$GATE/wal-writer.log"
+        fail "writer did not leave the database in write-ahead-log mode"
+        kill -9 "$writer_pid" 2>/dev/null || true
+        wait "$writer_pid" 2>/dev/null || true
+        trap - EXIT
+        return
+    fi
+    item="$(head -n 1 "$ready")"
+    kill -9 "$writer_pid" 2>/dev/null || true
+    wait "$writer_pid" 2>/dev/null || true
+    versions="$(journal_versions "$db")"
+    cat "$GATE/wal-writer.log"
+    if [ "$versions" = "2 2" ] && [ -s "$db-wal" ]; then
+        pass "the writer left the database in write-ahead-log mode with a non-empty log"
+    else
+        fail "the database is not in write-ahead-log mode after the writer died (versions '$versions')"
+        trap - EXIT
+        return
+    fi
+
+    # Start the daemon under test on that database.  Socket existence proves
+    # start-up finished opening the store before any client connected.
+    if ! start_test_daemon "$d" "$sock" 1; then
+        tail -n 20 "$d/daemon.log"
+        fail "the daemon did not start on a database left in write-ahead-log mode"
+        stop_all_test_daemons
+        trap - EXIT
+        return
+    fi
+    after_versions="$(journal_versions "$db")"
+    [ ! -e "$db-wal" ] && log_gone="yes"
+    tail -n 15 "$d/daemon.log"
+    if [ "$after_versions" = "1 1" ] && [ "$log_gone" = "yes" ]; then
+        pass "at daemon start, before any client connected, the database has a rollback journal and the log is gone"
+    else
+        fail "at daemon start the database still has versions '$after_versions' (log removed: $log_gone)"
+    fi
+
+    tcli "$sock" "$d/store" 30 state "$item" > "$GATE/wal-item.log" 2>&1
+    cat "$GATE/wal-item.log"
+    if is_state "$GATE/wal-item.log" "$item" yes "wal-kept-$NONCE"; then
+        pass "a client of the restarted daemon finds the item from the log valid with its content"
+    else
+        fail "the item committed in the log is not valid to a client of the restarted daemon"
+    fi
+    local DRV_WALNEW=""
+    if load_tdrv "$GATE/wal-new.sh" "$sock" "$d/store" item "$d/work" "$NONCE" walnew; then
+        tcli "$sock" "$d/store" 60 build "$DRV_WALNEW" > "$GATE/wal-build.log" 2>&1
+        brc=$?
+    else
+        : > "$GATE/wal-build.log"
+    fi
+    if [ "$brc" = 0 ]; then
+        pass "a new derivation builds on the restarted daemon"
+    else
+        cat "$GATE/wal-new.sh" "$GATE/wal-new.sh.err" "$GATE/wal-build.log" 2>/dev/null
+        fail "a new derivation did not build on the restarted daemon (exit $brc)"
+    fi
+    stop_all_test_daemons
+    trap - EXIT
+}
+
+# load_tdrv OUT SOCK STORE ARGS...: load_derivation for a test daemon.
+load_tdrv() {
+    local out="$1" sock="$2" store="$3"; shift 3
+    if tcli "$sock" "$store" 60 "$@" > "$out.out" 2> "$out.err"; then
+        grep -E "^(DRV|OUT)(_[A-Z]+)?='[^']*'\$" "$out.out" > "$out"
+        if [ "$(grep -c '^DRV' "$out")" = 1 ] && [ "$(grep -c '^OUT' "$out")" = 1 ]; then
+            # shellcheck disable=SC1090
+            . "$out"
+            return 0
+        fi
+    fi
+    cat "$out.out" "$out.err"
+    fail "could not create the derivation on the test daemon (client $1)"
+    return 1
+}
+
 case "$PART" in
-    substitutes|package|gc|restart) ;;
+    substitutes|package|gc|restart|slots|wal) ;;
     *) echo "unknown part: $PART" >&2; exit 2 ;;
 esac
 echo "# --- part $PART ($(uname -m), nonce $NONCE) ---"
-if daemon_ready; then
-    "part_$PART"
-else
-    fail "the daemon does not answer and could not be restarted"
-fi
+case "$PART" in
+    slots|wal) "part_$PART" ;;
+    *)
+        if daemon_ready; then
+            "part_$PART"
+        else
+            fail "the daemon does not answer and could not be restarted"
+        fi ;;
+esac
 if [ "$status" = 0 ]; then
     echo "PART-RESULT $PART PASS"
 else
