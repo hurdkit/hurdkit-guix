@@ -1,11 +1,12 @@
 #!/bin/sh
 # Does the GHC on this system work?  Compiles and runs hello world and a
 # threaded program with several threads, evaluates in GHCi, builds a small
-# package with Cabal's Setup, compiles a Template Haskell splice, builds a
-# foreign library with Cabal for a C program to load, processes a file with
-# hsc2hs, and links a program with -rdynamic which looks up a symbol of its
-# own.  Run it inside a guest,
-# as any user, with ghc and a C toolchain on PATH.
+# package with Cabal's Setup, compiles a Template Haskell splice, runs
+# splices in the external interpreter, builds a foreign library with Cabal
+# for a C program to load, processes a file with hsc2hs, links a program
+# with -rdynamic which looks up a symbol of its own, and loads a C object which
+# calls atexit with the runtime's linker.  Run it inside a guest, as any user,
+# with ghc and a C toolchain on PATH.
 #
 # GHC also evaluates, interprets and runs splices with no C toolchain: the
 # steps eval, interpret, threadsi, splicei and float need none.
@@ -74,6 +75,23 @@ import Language.Haskell.TH
 
 main :: IO ()
 main = print $(litE (integerL (product [1 .. 5])))
+HS
+
+cat >Th.hs <<'HS'
+{-# LANGUAGE TemplateHaskell #-}
+module Th (factorial) where
+
+import Language.Haskell.TH
+
+factorial :: Integer -> Q Exp
+factorial n = litE (integerL (product [1 .. n]))
+HS
+cat >uses.hs <<'HS'
+{-# LANGUAGE TemplateHaskell #-}
+import Th
+
+main :: IO ()
+main = print $(factorial 5)
 HS
 
 mkdir -p small/src small/app
@@ -233,6 +251,34 @@ main :: IO ()
 main = dlsym Default "rdynamic_answer" >>= call >>= print
 HS
 
+cat >object.c <<'C'
+#include <stdio.h>
+#include <stdlib.h>
+
+static void bye(void) { puts("handler ran"); }
+
+int probe(void) { return atexit(bye); }
+C
+
+cat >load-object.c <<'C'
+#include <stdio.h>
+#include "Rts.h"
+
+int main(int argc, char *argv[])
+{
+    RtsConfig conf = defaultRtsConfig;
+    hs_init_ghc(&argc, &argv, conf);
+    initLinker_(0);
+    if (!loadObj("object.o") || !resolveObjs()) return 1;
+    int (*probe)(void) = lookupSymbol("probe");
+    if (!probe) return 1;
+    printf("probe() = %d\n", probe());
+    fflush(stdout);
+    hs_exit();
+    return 0;
+}
+C
+
 cat >steps <<'SH'
 # expect WANTED COMMAND...: COMMAND prints exactly WANTED
 expect() {
@@ -316,6 +362,17 @@ splice_step() {
     expect 120 ./splice
 }
 
+# the external interpreter, plain, profiled and dynamic: each is a program of
+# its own beside the compiler's libraries
+iserv_step() {
+    expect 3628800 ghc -fexternal-interpreter -e 'product [1 .. 10 :: Integer]'
+    for way in '' -prof -dynamic; do
+        rm -f uses uses.o uses.hi Th.o Th.hi
+        ghc -v1 $way -fexternal-interpreter uses.hs -o uses
+        expect 120 ./uses
+    done
+}
+
 hsc2hs_step() {
     hsc2hs own.hsc
     ghc -v0 own.hs
@@ -325,6 +382,13 @@ hsc2hs_step() {
 rdynamic_step() {
     ghc -v0 -rdynamic -package unix rdynamic.hs -o rdynamic
     expect 42 ./rdynamic
+}
+
+rtslinker_step() {
+    gcc -c -O -fPIC object.c -o object.o
+    ghc -v0 -no-hs-main load-object.c -o load-object
+    expect 'probe() = 0
+handler ran' ./load-object
 }
 
 flib_step() {
@@ -357,9 +421,11 @@ step threaded threaded_step
 step ghci ghci_step
 step cabal cabal_step
 step splice splice_step
+step iserv iserv_step
 step flib flib_step
 step hsc2hs hsc2hs_step
 step rdynamic rdynamic_step
+step rtslinker rtslinker_step
 
 if [ -z "$failed" ]; then
     echo "GHC-CHECK PASS"

@@ -85,6 +85,16 @@ check that passes on Linux and not on the Hurd is a difference to explain.
 ./rts-check.sh run OUTDIR           # on the system the programs are for
 ```
 
+A cross build needs GNU Mach's and the Hurd's headers, which are a package of
+their own beside the C library. Outside of a Guix build the compiler does not
+find them by itself:
+
+```sh
+export CROSS_C_INCLUDE_PATH=$(guix build -L guix/modules --no-grafts -e \
+    '(cadr (car ((@ (guix packages) package-propagated-inputs)
+                 (@@ (hurdkit packages haskell) %hurd-cross-libc))))')/include
+```
+
 `TickerEintr.hs`: unsafe and safe foreign calls that sleep in `nanosleep`
 and `poll` must not fail with `EINTR` or return early, whatever thread makes
 them, and the timer tick must still preempt.

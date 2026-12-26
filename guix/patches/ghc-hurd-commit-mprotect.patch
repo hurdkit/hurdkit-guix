@@ -10,7 +10,7 @@ Index: ghc-9.10.2/rts/posix/OSMem.c
 ===================================================================
 --- a/rts/posix/OSMem.c
 +++ b/rts/posix/OSMem.c
-@@ -626,6 +626,31 @@
+@@ -626,6 +626,24 @@
      return at;
  }
  
@@ -20,29 +20,22 @@ Index: ghc-9.10.2/rts/posix/OSMem.c
 + * exits.  The reservation already allows every access, so commit by changing
 + * the protection, which never leaves a hole.
 + *
-+ * A new mapping would be zeroed.  Memory which was never committed still is.
-+ * Committed memory keeps what it held, there being no madvise to discard it,
-+ * so zero it here.  Commits are serialised by sm_mutex, and the heap grows
-+ * contiguously from its start.
++ * Memory which was committed before keeps what it held, there being no
++ * madvise to discard it.  A commit promises nothing about the contents
++ * (sm/OSMem.h), so they are left as they are.
 + */
 +void osCommitMemory(void *at, W_ size)
 +{
-+    static W_ committed_end = 0;
-+
 +    if (mprotect(at, size, PROT_READ | PROT_WRITE) < 0) {
 +        sysErrorBelch("unable to commit %" FMT_Word " bytes of memory", size);
 +        stg_exit(EXIT_FAILURE);
 +    }
-+    if ((W_)at < committed_end) {
-+        memset(at, 0, stg_min(size, committed_end - (W_)at));
-+    }
-+    committed_end = stg_max(committed_end, (W_)at + size);
 +}
 +#else
  void osCommitMemory(void *at, W_ size)
  {
      void *r = my_mmap(at, size, MEM_COMMIT);
-@@ -635,6 +660,7 @@
+@@ -635,6 +653,7 @@
          stg_exit(EXIT_FAILURE);
      }
  }

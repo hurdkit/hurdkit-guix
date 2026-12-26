@@ -1,0 +1,32 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed GPL-3.0-or-later, like GHC itself.
+# yield: every waiting loop and spin lock of the runtime ends in yieldThread
+# (rts/posix/OSThreads.c).  The Hurd's sched_yield() hands the processor to the
+# best other runnable thread only, so two waiters of better priority than the
+# thread they wait for pass it to each other.  Call swtch_pri (0) there.
+--- a/rts/posix/OSThreads.c
++++ b/rts/posix/OSThreads.c
+@@ -177,10 +177,23 @@
+     }
+ }
+ 
++#if defined(gnu_HOST_OS)
++#include <mach/mach_traps.h> // swtch_pri
++#endif
++
+ void
+ yieldThread(void)
+ {
++#if defined(gnu_HOST_OS)
++  // The Hurd's sched_yield() is swtch(), which hands the processor to the best
++  // of the other runnable threads: two or more waiters of better priority than
++  // the thread they wait for pass it to each other and that thread gets none.
++  // swtch_pri() puts the caller last for the moment.  Can go when glibc's
++  // sched_yield() does that.
++  swtch_pri(0);
++#else
+   sched_yield();
++#endif
+   return;
+ }
+ 

@@ -1,0 +1,268 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed GPL-3.0-or-later, like GHC itself.
+# The runtime's loops which wait for another OS thread (a locked TVar, the STM
+# token counter, a locked closure, a stack which the non-moving collector is
+# marking) call yieldThread () every SPIN_COUNT rounds, as reallyLockClosure ()
+# does: a waiter which never yields can keep the processor from the thread
+# which holds what it waits for.
+#
+Index: ghc-9.10.2/rts/Messages.c
+===================================================================
+--- a/rts/Messages.c
++++ b/rts/Messages.c
+@@ -69,6 +69,7 @@
+ executeMessage (Capability *cap, Message *m)
+ {
+     const StgInfoTable *i;
++    uint32_t rounds = 0;
+ 
+ loop:
+     i = ACQUIRE_LOAD(&m->header.info);
+@@ -131,6 +132,7 @@
+ #if defined(PROF_SPIN)
+         NONATOMIC_ADD(&whitehole_executeMessage_spin, 1);
+ #endif
++        spinWaitRound(&rounds);
+         goto loop;
+     }
+     else if(i == &stg_MSG_CLONE_STACK_info){
+Index: ghc-9.10.2/rts/PrimOps.cmm
+===================================================================
+--- a/rts/PrimOps.cmm
++++ b/rts/PrimOps.cmm
+@@ -1570,11 +1570,23 @@
+ stg_readTVarIOzh ( P_ tvar /* :: TVar a */ )
+ {
+     W_ result, resultinfo;
++#if defined(THREADED_RTS)
++    W_ rounds;
++    rounds = 0;
++#endif
+ 
+ again:
+     result = %acquire StgTVar_current_value(tvar);
+     resultinfo = %INFO_PTR(result);
+     if (resultinfo == stg_TREC_HEADER_info) {
++#if defined(THREADED_RTS)
++        // the TVar is locked: give up the processor now and then
++        rounds = rounds + 1;
++        if (rounds == SPIN_COUNT) {
++            rounds = 0;
++            ccall yieldThread();
++        }
++#endif
+         goto again;
+     }
+     return (result);
+Index: ghc-9.10.2/rts/sm/Evac.c
+===================================================================
+--- a/rts/sm/Evac.c
++++ b/rts/sm/Evac.c
+@@ -33,6 +33,7 @@
+ #include "Scav.h"
+ #include "NonMovingAllocate.h"
+ #include "CheckUnload.h" // n_unloaded_objects and markObjectCode
++#include "SMPClosureOps.h" // spinWaitRound
+ 
+ #if defined(THREADED_RTS) && !defined(PARALLEL_GC)
+ #define evacuate(p) evacuate1(p)
+@@ -341,7 +342,10 @@
+ #if defined(PROF_SPIN)
+             whitehole_gc_spin++;
+ #endif /* PROF_SPIN */
+-            busy_wait_nop();
++            uint32_t rounds = 0;
++            do {
++                spinWaitRound(&rounds);
++            } while (RELAXED_LOAD(&src->header.info) == &stg_WHITEHOLE_info);
+             goto spin;
+         }
+     if (IS_FORWARDING_PTR(info)) {
+@@ -846,8 +850,14 @@
+ 
+   switch (INFO_PTR_TO_STRUCT(info)->type) {
+ 
+-  case WHITEHOLE:
++  case WHITEHOLE: {
++      // another thread holds it
++      uint32_t rounds = 0;
++      while (RELAXED_LOAD(&q->header.info) == &stg_WHITEHOLE_info) {
++          spinWaitRound(&rounds);
++      }
+       goto loop;
++  }
+ 
+   // For ints and chars of low value, save space by replacing references to
+   //    these with closures with references to common, shared ones in the RTS.
+@@ -1310,13 +1320,14 @@
+     // In threaded mode, we'll use WHITEHOLE to lock the selector
+     // thunk while we evaluate it.
+     {
++        uint32_t rounds = 0;
+         while(true) {
+             info_ptr = xchg((StgPtr)&p->header.info, (W_)&stg_WHITEHOLE_info);
+             if (info_ptr != (W_)&stg_WHITEHOLE_info) { break; }
+ #if defined(PROF_SPIN)
+             ++whitehole_gc_spin;
+ #endif
+-            busy_wait_nop();
++            spinWaitRound(&rounds);
+         }
+ 
+         // make sure someone else didn't get here first...
+Index: ghc-9.10.2/rts/sm/NonMovingMark.c
+===================================================================
+--- a/rts/sm/NonMovingMark.c
++++ b/rts/sm/NonMovingMark.c
+@@ -26,6 +26,7 @@
+ #include "MarkWeak.h"
+ #include "sm/Storage.h"
+ #include "CNF.h"
++#include "SMPClosureOps.h" // spinWaitRound
+ 
+ #if defined(THREADED_RTS)
+ static void nonmovingResetUpdRemSetQueue (MarkQueue *rset);
+@@ -618,9 +619,11 @@
+ inline void updateRemembSetPushThunk(Capability *cap, StgThunk *thunk)
+ {
+     const StgInfoTable *info;
+-    do {
+-        info = *(StgInfoTable* volatile*) &thunk->header.info;
+-    } while (info == &stg_WHITEHOLE_info);
++    uint32_t rounds = 0;
++    while ((info = *(StgInfoTable* volatile*) &thunk->header.info)
++           == &stg_WHITEHOLE_info) {
++        spinWaitRound(&rounds);
++    }
+ 
+     const StgThunkInfoTable *thunk_info = THUNK_INFO_PTR_TO_STRUCT(info);
+     updateRemembSetPushThunkEager(cap, thunk_info, thunk);
+@@ -790,12 +793,10 @@
+             // The concurrent GC has claimed the right to mark the stack.
+             // Wait until it finishes marking before proceeding with
+             // mutation.
++            // TODO: Spinning here is unfortunate
++            uint32_t rounds = 0;
+             while (needs_upd_rem_set_mark((StgClosure *) stack))
+-#if defined(PARALLEL_GC)
+-                busy_wait_nop(); // TODO: Spinning here is unfortunate
+-#else
+-                ;
+-#endif
++                spinWaitRound(&rounds);
+             return;
+         }
+     }
+@@ -1341,13 +1342,12 @@
+             }
+             goto done;
+ 
+-        case WHITEHOLE:
++        case WHITEHOLE: {
++            uint32_t rounds = 0;
+             while (*(StgInfoTable* volatile*) &p->header.info == &stg_WHITEHOLE_info)
+-#if defined(PARALLEL_GC)
+-                busy_wait_nop()
+-#endif
+-                ;
++                spinWaitRound(&rounds);
+             goto try_again;
++        }
+ 
+         default:
+             barf("mark_closure(static): strange closure type %d", (int)(info->type));
+@@ -1711,9 +1711,12 @@
+         // N.B. chunk contents are deeply marked by trace_trec_header
+         break;
+ 
+-    case WHITEHOLE:
+-        while (*(StgInfoTable* volatile*) &p->header.info == &stg_WHITEHOLE_info);
++    case WHITEHOLE: {
++        uint32_t rounds = 0;
++        while (*(StgInfoTable* volatile*) &p->header.info == &stg_WHITEHOLE_info)
++            spinWaitRound(&rounds);
+         goto try_again;
++    }
+ 
+     case COMPACT_NFDATA:
+         break;
+Index: ghc-9.10.2/rts/SMPClosureOps.h
+===================================================================
+--- a/rts/SMPClosureOps.h
++++ b/rts/SMPClosureOps.h
+@@ -44,6 +44,20 @@
+ extern volatile StgWord64 whitehole_lockClosure_yield;
+ #endif
+ 
++/* One round of a wait for something which another OS thread holds or is about
++ * to write: pause and, every SPIN_COUNT rounds, give up the processor, as
++ * reallyLockClosure() does.  Without that a waiter can keep the processor from
++ * the thread it waits for. */
++INLINE_HEADER void spinWaitRound(uint32_t *rounds)
++{
++    if (++*rounds < SPIN_COUNT) {
++        busy_wait_nop();
++    } else {
++        *rounds = 0;
++        yieldThread();
++    }
++}
++
+ /* -----------------------------------------------------------------------------
+  * Locking/unlocking closures
+  *
+@@ -104,6 +118,9 @@
+ 
+ #else /* !THREADED_RTS */
+ 
++/* there is no other thread to wait for */
++INLINE_HEADER void spinWaitRound(uint32_t *rounds STG_UNUSED) {}
++
+ EXTERN_INLINE StgInfoTable *
+ reallyLockClosure(StgClosure *p)
+ { return (StgInfoTable *)p->header.info; }
+Index: ghc-9.10.2/rts/STM.c
+===================================================================
+--- a/rts/STM.c
++++ b/rts/STM.c
+@@ -291,12 +291,15 @@
+                              StgTVar *s STG_UNUSED) {
+   StgClosure *result;
+   TRACE("%p : lock_tvar(%p)", trec, s);
++  uint32_t rounds = 0;
+   do {
+     const StgInfoTable *info;
+-    do {
++    for (;;) {
+       result = ACQUIRE_LOAD(&s->current_value);
+       info = GET_INFO(UNTAG_CLOSURE(result));
+-    } while (info == &stg_TREC_HEADER_info);
++      if (info != &stg_TREC_HEADER_info) break;
++      spinWaitRound(&rounds);
++    }
+   } while (cas((void *) &s->current_value,
+                (StgWord)result, (StgWord)trec) != (StgWord)result);
+ 
+@@ -909,7 +912,10 @@
+ }
+ 
+ static void getTokenBatch(Capability *cap) {
+-  while (cas((void *)&token_locked, false, true) == true) { /* nothing */ }
++  uint32_t rounds = 0;
++  while (cas((void *)&token_locked, false, true) == true) {
++    spinWaitRound(&rounds);
++  }
+   NONATOMIC_ADD(&max_commits, TOKEN_BATCH_SIZE);
+   TRACE("%p : cap got token batch, max_commits=%" FMT_Int64, cap, RELAXED_LOAD(&max_commits));
+   cap -> transaction_tokens = TOKEN_BATCH_SIZE;
+@@ -1293,8 +1299,10 @@
+   result = ACQUIRE_LOAD(&tvar->current_value);
+ 
+ #if defined(STM_FG_LOCKS)
++  uint32_t rounds = 0;
+   while (GET_INFO(UNTAG_CLOSURE(result)) == &stg_TREC_HEADER_info) {
+     TRACE("%p : read_current_value(%p) saw %p", trec, tvar, result);
++    spinWaitRound(&rounds);
+     result = ACQUIRE_LOAD(&tvar->current_value);
+   }
+ #endif

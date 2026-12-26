@@ -124,6 +124,11 @@ run() {
     one 'RTS threaded no-idle-gc' 60 ./rts-threaded no-idle-gc +RTS "-N$caps" -I0 -RTS
     one 'RTS threaded idle-gc-short-tick' 60 ./rts-threaded idle-gc-short-tick \
         +RTS "-N$caps" -I0.3 -V0.001 -RTS
+    # one capability: two threads have to share it
+    one 'RTS threaded time-slice' 60 ./rts-threaded time-slice
+    one 'RTS threaded time-slice-short-tick' 60 ./rts-threaded time-slice-short-tick \
+        +RTS -V0.001 -RTS
+    one 'RTS non-threaded time-slice' 60 ./rts-single time-slice
     for check in safe-load signals timers fds-small fds fd-closed fd-states \
             idle-cpu thread-ids; do
         one "RTS non-threaded $check" 60 ./rts-single "$check"

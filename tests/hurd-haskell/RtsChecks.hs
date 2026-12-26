@@ -26,6 +26,10 @@
 --                   idle-gc with the tick of the profiled runtime (+RTS
 --                   -I0.3 -V0.001): the idle delay is counted in ticks, so
 --                   a ticker which falls behind its interval makes it late
+--   time-slice      two computing threads on one capability take turns about
+--                   as often as the time slice of 20 ms says
+--   time-slice-short-tick
+--                   the same with +RTS -V0.001, the profiled runtime's tick
 --   idle-cpu        a program that only waits takes little processor time
 --   thread-ids      the number the runtime has for an OS thread is its own,
 --                   stays the same and is never 0
@@ -349,6 +353,27 @@ idleGC expected = do
   ran <- ranWhileIdle
   pure (ran == expected, "finalizer-ran-while-idle=" ++ show ran)
 
+-- | How often the running one of two computing threads changes in two seconds
+-- on one capability.  At a time slice of 20 ms that is a hundred times; three
+-- quarters of it are asked for.
+timeSlice :: IO Verdict
+timeSlice = do
+  owner <- newIORef (0 :: Int)
+  changes <- newIORef (0 :: Int)
+  start <- microseconds
+  let compute me = do
+        now <- microseconds
+        running <- readIORef owner
+        when (running /= me) $ do
+          writeIORef owner me
+          atomicModifyIORef' changes (\n -> (n + 1, ()))
+        when (now - start < 2000000) (compute me)
+  _ <- together [compute 1, compute 2]
+  n <- readIORef changes
+  capabilities <- getNumCapabilities
+  pure ( capabilities == 1 && n >= 75
+       , "changes-in-2s=" ++ show n ++ " capabilities=" ++ show capabilities )
+
 -- | Processor time of the whole process over ten seconds of waiting.  A
 -- timer thread that spins between ticks shows here; the bound is a
 -- twentieth of one processor.
@@ -418,6 +443,8 @@ checks =
   , ("idle-gc", idleGC True)
   , ("no-idle-gc", idleGC False)
   , ("idle-gc-short-tick", idleGC True)
+  , ("time-slice", timeSlice)
+  , ("time-slice-short-tick", timeSlice)
   , ("idle-cpu", idleCPU)
   , ("thread-ids", threadIds)
   ]

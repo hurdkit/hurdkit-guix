@@ -32,11 +32,17 @@
 
 (define %hurd-triplet "x86_64-pc-gnu")
 
-;; Runtime system fixes from GHC upstream (origin headers in the patch
-;; files).  The compiler for the Hurd takes them, and so does the one on
-;; Linux whose results the Hurd's are compared with.
+;; Runtime system fixes, from GHC upstream unless said otherwise (origin
+;; headers in the patch files).  The compiler for the Hurd takes them, and
+;; so does the one on Linux whose results the Hurd's are compared with.
 (define %ghc-rts-patches
-  (list (local-file (hurdkit-patch "ghc-rts-setnumcapabilities-ticker.patch"))))
+  (list (local-file (hurdkit-patch "ghc-rts-setnumcapabilities-ticker.patch"))
+        ;; hurdkit-guix's own: the runtime's loops which wait for another OS
+        ;; thread give up the processor.
+        (local-file (hurdkit-patch "ghc-rts-waiting-loops.patch"))
+        ;; "+RTS -Di" does not read an operand of a bytecode instruction as a
+        ;; pointer.
+        (local-file (hurdkit-patch "ghc-rts-disassembler-brk-fun.patch"))))
 
 ;; Debian's three hurd-amd64 patches for GHC 9.10 (origin headers in the
 ;; patch files): getExecutablePath on gnu_HOST_OS, the "gnu" OS encoding,
@@ -76,7 +82,13 @@
         (local-file (hurdkit-patch "ghc-hurd-executable-path.patch"))
         ;; hurdkit-guix's own: a compiler which runs on the Hurd passes
         ;; -rdynamic to the linker.
-        (local-file (hurdkit-patch "ghc-hurd-rdynamic.patch"))))
+        (local-file (hurdkit-patch "ghc-hurd-rdynamic.patch"))
+        ;; hurdkit-guix's own: the runtime's linker finds atexit, which glibc
+        ;; does not export from its shared object.
+        (local-file (hurdkit-patch "ghc-hurd-linker-atexit.patch"))
+        ;; hurdkit-guix's own: on the Hurd the runtime's yield also lets a
+        ;; thread of worse priority run.
+        (local-file (hurdkit-patch "ghc-hurd-yield.patch"))))
 
 ;; The cross toolchain for the target: programs named x86_64-pc-gnu-gcc,
 ;; -ld, -ar, -nm, ... on PATH in the build.  Its libc is Hurdkit's glibc,
