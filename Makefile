@@ -105,6 +105,15 @@ guix-screenshot:
 haskell-daemon-check:
 	@bash scripts/haskell_daemon_check.sh
 
+# --- The Haskell daemon used as a system uses it (guix/hurd64-haskell-direct.scm):
+# substitutes, a package built from source, garbage collection and a service
+# restart.  See tests/hurd-haskell-daemon-use/README.md. ---
+
+.PHONY: haskell-daemon-use-check
+
+haskell-daemon-use-check:
+	@bash scripts/haskell_daemon_use_check.sh
+
 # --- The Haskell probe guest (guix/hurd64-haskell-probe.scm): builds
 # the image, boots it and runs the runtime probe under the VM-limit
 # launcher. ---
