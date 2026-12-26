@@ -1,0 +1,603 @@
+What the "dde" branch of the Hurd incubator has gained since b6c8526c, the
+commit goonix builds libddekit and netdde from, up to its commit 94e2a2215c
+(https://git.savannah.gnu.org/cgit/hurd/incubator.git/log/?h=dde), for the
+two directories which are built.  Of these changes the guests need:
+
+  b8869c337e  Wake the softirq thread when __do_softirq gives up
+  7c686eff39  Make the softirq pending word updates atomic
+  ee91ddf02b  configure Linux kernel code for 64bit physical addresses
+  94e2a2215c  incompatible types after migration to 64 bit physical addresses
+  ac756d575c, 2be83a421b  DDE support for APIC GSIs
+
+Can go when goonix's "dde-sources" is at 94e2a2215c or later.
+
+diff --git a/libdde_linux26/contrib/include/linux/interrupt.h b/libdde_linux26/contrib/include/linux/interrupt.h
+index 9127f6b51..2a75eb0e0 100644
+--- a/libdde_linux26/contrib/include/linux/interrupt.h
++++ b/libdde_linux26/contrib/include/linux/interrupt.h
+@@ -227,6 +227,11 @@ static inline int disable_irq_wake(unsigned int irq)
+ #define or_softirq_pending(x)  (local_softirq_pending() |= (x))
+ #endif
+ 
++#ifdef DDE_LINUX
++extern void dde_or_softirq_pending(unsigned long mask);
++extern unsigned long dde_softirq_pending_xchg(unsigned long val);
++#endif
++
+ /* Some architectures might implement lazy enabling/disabling of
+  * interrupts. In some cases, such as stop_machine, we might want
+  * to ensure that after a local_irq_disable(), interrupts have
+@@ -271,7 +276,7 @@ asmlinkage void do_softirq(void);
+ asmlinkage void __do_softirq(void);
+ extern void open_softirq(int nr, void (*action)(struct softirq_action *));
+ extern void softirq_init(void);
+-#define __raise_softirq_irqoff(nr) do { or_softirq_pending(1UL << (nr)); } while (0)
++#define __raise_softirq_irqoff(nr) do { dde_or_softirq_pending(1UL << (nr)); } while (0)
+ extern void raise_softirq_irqoff(unsigned int nr);
+ extern void raise_softirq(unsigned int nr);
+ 
+diff --git a/libdde_linux26/contrib/include/linux/skbuff.h b/libdde_linux26/contrib/include/linux/skbuff.h
+index 745f6159c..dff3a20c5 100644
+--- a/libdde_linux26/contrib/include/linux/skbuff.h
++++ b/libdde_linux26/contrib/include/linux/skbuff.h
+@@ -194,7 +194,7 @@ enum {
+ };
+ 
+ #if BITS_PER_LONG > 32
+-#define NET_SKBUFF_DATA_USES_OFFSET 1
++//#define NET_SKBUFF_DATA_USES_OFFSET 1
+ #endif
+ 
+ #ifdef NET_SKBUFF_DATA_USES_OFFSET
+diff --git a/libdde_linux26/contrib/include/linux/stddef.h b/libdde_linux26/contrib/include/linux/stddef.h
+index 6a40c76bd..e3ecf776e 100644
+--- a/libdde_linux26/contrib/include/linux/stddef.h
++++ b/libdde_linux26/contrib/include/linux/stddef.h
+@@ -12,10 +12,12 @@
+ 
+ #ifdef __KERNEL__
+ 
++#if !defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311
+ enum {
+ 	false	= 0,
+ 	true	= 1
+ };
++#endif
+ 
+ #undef offsetof
+ #ifdef __compiler_offsetof
+diff --git a/libdde_linux26/contrib/include/linux/string.h b/libdde_linux26/contrib/include/linux/string.h
+index d18fc198a..e5c4682a7 100644
+--- a/libdde_linux26/contrib/include/linux/string.h
++++ b/libdde_linux26/contrib/include/linux/string.h
+@@ -52,16 +52,19 @@ extern int strcasecmp(const char *s1, const char *s2);
+ extern int strncasecmp(const char *s1, const char *s2, size_t n);
+ #endif
+ #ifndef __HAVE_ARCH_STRCHR
++#undef strchr
+ extern char * strchr(const char *,int);
+ #endif
+ #ifndef __HAVE_ARCH_STRNCHR
+ extern char * strnchr(const char *, size_t, int);
+ #endif
+ #ifndef __HAVE_ARCH_STRRCHR
++#undef strrchr
+ extern char * strrchr(const char *,int);
+ #endif
+ extern char * strstrip(char *);
+ #ifndef __HAVE_ARCH_STRSTR
++#undef strstr
+ extern char * strstr(const char *,const char *);
+ #endif
+ #ifndef __HAVE_ARCH_STRLEN
+@@ -71,6 +74,7 @@ extern __kernel_size_t strlen(const char *);
+ extern __kernel_size_t strnlen(const char *,__kernel_size_t);
+ #endif
+ #ifndef __HAVE_ARCH_STRPBRK
++#undef strpbrk
+ extern char * strpbrk(const char *,const char *);
+ #endif
+ #ifndef __HAVE_ARCH_STRSEP
+@@ -99,6 +103,7 @@ extern void * memscan(void *,int,__kernel_size_t);
+ extern int memcmp(const void *,const void *,__kernel_size_t);
+ #endif
+ #ifndef __HAVE_ARCH_MEMCHR
++#undef memchr
+ extern void * memchr(const void *,int,__kernel_size_t);
+ #endif
+ 
+diff --git a/libdde_linux26/contrib/include/linux/types.h b/libdde_linux26/contrib/include/linux/types.h
+index 712ca53bc..36e02902d 100644
+--- a/libdde_linux26/contrib/include/linux/types.h
++++ b/libdde_linux26/contrib/include/linux/types.h
+@@ -30,7 +30,9 @@ typedef __kernel_clockid_t	clockid_t;
+ typedef __kernel_mqd_t		mqd_t;
+ 
+ #ifdef __KERNEL__
++#if !defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311
+ typedef _Bool			bool;
++#endif
+ 
+ typedef __kernel_uid32_t	uid_t;
+ typedef __kernel_gid32_t	gid_t;
+diff --git a/libdde_linux26/contrib/lib/string.c b/libdde_linux26/contrib/lib/string.c
+index b19b87af6..9a0fd29e7 100644
+--- a/libdde_linux26/contrib/lib/string.c
++++ b/libdde_linux26/contrib/lib/string.c
+@@ -284,6 +284,7 @@ EXPORT_SYMBOL(strncmp);
+  * @s: The string to be searched
+  * @c: The character to search for
+  */
++#undef strchr
+ char *strchr(const char *s, int c)
+ {
+ 	for (; *s != (char)c; ++s)
+@@ -300,6 +301,7 @@ EXPORT_SYMBOL(strchr);
+  * @s: The string to be searched
+  * @c: The character to search for
+  */
++#undef strrchr
+ char *strrchr(const char *s, int c)
+ {
+        const char *p = s + strlen(s);
+@@ -449,6 +451,7 @@ EXPORT_SYMBOL(strcspn);
+  * @cs: The string to be searched
+  * @ct: The characters to search for
+  */
++#undef strpbrk
+ char *strpbrk(const char *cs, const char *ct)
+ {
+ 	const char *sc1, *sc2;
+@@ -646,6 +649,7 @@ EXPORT_SYMBOL(memscan);
+  * @s1: The string to be searched
+  * @s2: The string to search for
+  */
++#undef strstr
+ char *strstr(const char *s1, const char *s2)
+ {
+ 	int l1, l2;
+@@ -675,6 +679,7 @@ EXPORT_SYMBOL(strstr);
+  * returns the address of the first occurrence of @c, or %NULL
+  * if @c is not found
+  */
++#undef memchr
+ void *memchr(const void *s, int c, size_t n)
+ {
+ 	const unsigned char *p = s;
+diff --git a/libdde_linux26/include/linux/autoconf.h b/libdde_linux26/include/linux/autoconf.h
+index 908b8dad5..aba983bb4 100644
+--- a/libdde_linux26/include/linux/autoconf.h
++++ b/libdde_linux26/include/linux/autoconf.h
+@@ -22,6 +22,9 @@
+ #undef CONFIG_HIGHMEM4G
+ #define CONFIG_NOHIGHMEM 1
+ 
++/* Use 64 bit physical address for both i386 and x86_64. */
++#define CONFIG_PHYS_ADDR_T_64BIT 1
++
+ /* No PROC fs for us */
+ #undef CONFIG_PROC_FS
+ #undef CONFIG_IDE_PROC_FS
+diff --git a/libdde_linux26/include/linux/stddef.h b/libdde_linux26/include/linux/stddef.h
+index 6a40c76bd..e3ecf776e 100644
+--- a/libdde_linux26/include/linux/stddef.h
++++ b/libdde_linux26/include/linux/stddef.h
+@@ -12,10 +12,12 @@
+ 
+ #ifdef __KERNEL__
+ 
++#if !defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311
+ enum {
+ 	false	= 0,
+ 	true	= 1
+ };
++#endif
+ 
+ #undef offsetof
+ #ifdef __compiler_offsetof
+diff --git a/libdde_linux26/lib/src/arch/l4/pci.c b/libdde_linux26/lib/src/arch/l4/pci.c
+index 6dd8e8793..c48cfa57b 100644
+--- a/libdde_linux26/lib/src/arch/l4/pci.c
++++ b/libdde_linux26/lib/src/arch/l4/pci.c
+@@ -88,6 +88,19 @@ int __pci_enable_device(struct pci_dev *dev)
+ 	return 0;
+ }
+ 
++/**
++ * pci_enable_device_mem - Initialize a device for use with Memory space
++ *
++ *  Initialize device before it's used by a driver. Ask low-level code
++ *  to enable Memory resources. Wake up the device if it was suspended.
++ *  Beware, this function can fail.
++ *
++ *  \param dev     PCI device to be initialized
++ */
++int pci_enable_device_mem(struct pci_dev *dev)
++{
++	return pci_enable_device(dev);
++}
+ 
+ /**
+   * pci_enable_device - Initialize device before it's used by a driver.
+diff --git a/libdde_linux26/lib/src/arch/l4/res.c b/libdde_linux26/lib/src/arch/l4/res.c
+index a2ffb98fd..eb590a202 100644
+--- a/libdde_linux26/lib/src/arch/l4/res.c
++++ b/libdde_linux26/lib/src/arch/l4/res.c
+@@ -2,6 +2,15 @@
+ 
+ #include <linux/ioport.h>
+ 
++# if __WORDSIZE == 64
++#  define __PRI64_PREFIX        "l"
++# else
++#  define __PRI64_PREFIX        "ll"
++# endif
++
++# define PRId64         __PRI64_PREFIX "d"
++# define PRIx64         __PRI64_PREFIX "x"
++
+ /** Request an IO port region.
+  *
+  * \param start start port
+@@ -35,12 +44,12 @@ static LIST_HEAD(dde_mem_regions);
+ /** va->pa mapping used to store memory regions */
+ struct dde_mem_region {
+ 	ddekit_addr_t pa;
+-	ddekit_addr_t va;
+-	unsigned int size;
++	ddekit_vaddr_t va;
++	resource_size_t size;
+ 	struct list_head list;
+ };
+ 
+-void __iomem * ioremap(unsigned long phys_addr, unsigned long size);
++void __iomem * ioremap(resource_size_t phys_addr, unsigned long size);
+ 
+ /** Request an IO memory region.
+  *
+@@ -58,7 +67,7 @@ static struct resource *l4dde26_request_mem_region(resource_size_t start,
+                                     resource_size_t n,
+                                     const char *name)
+ {
+-	ddekit_addr_t va = 0;
++	ddekit_vaddr_t va = 0;
+ 	struct dde_mem_region *mreg;
+ 
+ 	// do not a resource request twice
+@@ -68,7 +77,7 @@ static struct resource *l4dde26_request_mem_region(resource_size_t start,
+ 	int i = ddekit_request_mem(start, n, &va);
+ 
+ 	if (i) {
+-		ddekit_printf("request_mem_region() failed (start %lx, size %x)", start, n);
++		ddekit_printf("request_mem_region() failed (start %"PRIx64", size %"PRIx64")", start, n);
+ 		return NULL;
+ 	}
+ 
+@@ -99,11 +108,11 @@ struct resource * __request_region(struct resource *parent,
+ 	switch (parent->flags)
+ 	{
+ 		case IORESOURCE_IO:
+-			printk("IO: name: %s, start: %x, len: %d\n",
++			printk("IO: name: %s, start: %"PRIx64", len: %"PRId64"\n",
+ 			      name, start, n);
+ 			return l4dde26_request_region(start, n, name);
+ 		case IORESOURCE_MEM:
+-			printk("MEM: name: %s, start: %x, len: %d\n",
++			printk("MEM: name: %s, start: %"PRIx64", len: %"PRId64"\n",
+ 			      name, start, n);
+ 			return l4dde26_request_mem_region(start, n, name);
+ 	}
+@@ -156,7 +165,7 @@ void __release_region(struct resource *root, resource_size_t start,
+  * For our sake, this only returns the virtual address belonging to
+  * the physical region, since we don't manage page tables ourselves.
+  */
+-void __iomem * ioremap(unsigned long phys_addr, unsigned long size)
++void __iomem * ioremap(resource_size_t phys_addr, unsigned long size)
+ {
+ 	struct list_head *pos, *head;
+ 	head = &dde_mem_regions;
+@@ -166,7 +175,7 @@ void __iomem * ioremap(unsigned long phys_addr, unsigned long size)
+ 		                                         list);
+ 		if (mreg->pa <= phys_addr && mreg->pa + mreg->size >= phys_addr + size)
+ 		{
+-			printk ("ioremap: phys: %x <-> virt: %x\n", phys_addr,
++			printk ("ioremap: phys: %"PRIx64" <-> virt: %p\n", phys_addr,
+ 					(mreg->va + (phys_addr - mreg->pa)));
+ 			return (void *)(mreg->va + (phys_addr - mreg->pa));
+ 		}
+@@ -176,7 +185,7 @@ void __iomem * ioremap(unsigned long phys_addr, unsigned long size)
+ }
+ 
+ 
+-void __iomem * ioremap_nocache(unsigned long offset, unsigned long size)
++void __iomem * ioremap_nocache(resource_size_t offset, unsigned long size)
+ {
+ 	return ioremap(offset, size);
+ }
+diff --git a/libdde_linux26/lib/src/arch/l4/softirq.c b/libdde_linux26/lib/src/arch/l4/softirq.c
+index d93bfaff6..d53f69058 100644
+--- a/libdde_linux26/lib/src/arch/l4/softirq.c
++++ b/libdde_linux26/lib/src/arch/l4/softirq.c
+@@ -11,6 +11,16 @@ DECLARE_INITVAR(dde26_softirq);
+ ddekit_thread_t *dde_softirq_thread;
+ ddekit_sem_t	*dde_softirq_sem;
+ 
++void dde_or_softirq_pending(unsigned long mask)
++{
++	__sync_fetch_and_or(&local_softirq_pending(), mask);
++}
++
++unsigned long dde_softirq_pending_xchg(unsigned long val)
++{
++	return __sync_lock_test_and_set(&local_softirq_pending(), val);
++}
++
+ /* struct tasklet_head is not defined in a header in Linux 2.6 */
+ struct tasklet_head
+ {
+@@ -197,10 +207,7 @@ void __do_softirq(void)
+ 	int retries = MAX_SOFTIRQ_RETRIES;
+ 	do {
+ 		struct softirq_action *h = softirq_vec;
+-		unsigned long pending = local_softirq_pending();
+-
+-		/* reset softirq count */
+-		set_softirq_pending(0);
++		unsigned long pending = dde_softirq_pending_xchg(0);
+ 
+ 		/* While we have a softirq pending... */
+ 		while (pending) {
+@@ -217,6 +224,9 @@ void __do_softirq(void)
+ 	 * (e.g., an IRQ thread or another tasklet). */
+ 	} while (local_softirq_pending() && --retries);
+ 
++	if (local_softirq_pending())
++		ddekit_sem_up(dde_softirq_sem);
++
+ }
+ 
+ 
+diff --git a/libdde_linux26/lib/src/drivers/pci/pci.c b/libdde_linux26/lib/src/drivers/pci/pci.c
+index 9350ffedb..856a8dd3b 100644
+--- a/libdde_linux26/lib/src/drivers/pci/pci.c
++++ b/libdde_linux26/lib/src/drivers/pci/pci.c
+@@ -842,6 +842,8 @@ int pci_enable_device_io(struct pci_dev *dev)
+ 	return __pci_enable_device_flags(dev, IORESOURCE_IO);
+ }
+ 
++/** pci_enable_device_mem() is implemented by the DDE. */
++#ifndef DDE_LINUX
+ /**
+  * pci_enable_device_mem - Initialize a device for use with Memory space
+  * @dev: PCI device to be initialized
+@@ -854,6 +856,7 @@ int pci_enable_device_mem(struct pci_dev *dev)
+ {
+ 	return __pci_enable_device_flags(dev, IORESOURCE_MEM);
+ }
++#endif
+ 
+ /** pci_enable_device() is implemented by the DDE. */
+ #ifndef DDE_LINUX
+diff --git a/libddekit/Makefile b/libddekit/Makefile
+index c74ec1128..f31733c21 100644
+--- a/libddekit/Makefile
++++ b/libddekit/Makefile
+@@ -21,7 +21,7 @@ makemode := library
+ libname = libddekit
+ SRCS= condvar.c init.c interrupt.c lock.c malloc.c memory.c 	\
+       pci.c pgtab.c printf.c resources.c list.c panic.c \
+-      thread.c timer.c initcall.c
++      thread.c timer.c initcall.c acpiUser.c
+ installhdrs = ddekit/condvar.h ddekit/lock.h	\
+ 	  ddekit/semaphore.h ddekit/debug.h	\
+ 	  ddekit/inline.h ddekit/panic.h	\
+diff --git a/libddekit/ddekit/pgtab.h b/libddekit/ddekit/pgtab.h
+index 8964b713f..41116cc03 100644
+--- a/libddekit/ddekit/pgtab.h
++++ b/libddekit/ddekit/pgtab.h
+@@ -63,7 +63,7 @@ ddekit_addr_t ddekit_pgtab_get_physaddr(const void *virt);
+  *
+  * \return virtual address
+  */
+-ddekit_addr_t ddekit_pgtab_get_virtaddr(const ddekit_addr_t physical);
++ddekit_vaddr_t ddekit_pgtab_get_virtaddr(const ddekit_addr_t physical);
+ 
+ /**
+  * Get type of VM region.
+diff --git a/libddekit/ddekit/resources.h b/libddekit/ddekit/resources.h
+index 657295a0d..23cce92c8 100644
+--- a/libddekit/ddekit/resources.h
++++ b/libddekit/ddekit/resources.h
+@@ -7,7 +7,7 @@ int ddekit_request_dma(int nr);
+ int ddekit_release_dma(int nr);
+ int ddekit_request_io (ddekit_addr_t start, ddekit_addr_t count);
+ int ddekit_release_io (ddekit_addr_t start, ddekit_addr_t count);
+-int ddekit_request_mem(ddekit_addr_t start, ddekit_addr_t count, ddekit_addr_t *vaddr);
++int ddekit_request_mem(ddekit_addr_t start, ddekit_addr_t count, ddekit_vaddr_t *vaddr);
+ int ddekit_release_mem(ddekit_addr_t start, ddekit_addr_t count);
+ long ddekit_random (void);
+ 
+diff --git a/libddekit/ddekit/types.h b/libddekit/ddekit/types.h
+index 83d92c653..cb4e2cb3e 100644
+--- a/libddekit/ddekit/types.h
++++ b/libddekit/ddekit/types.h
+@@ -17,6 +17,11 @@ typedef unsigned short int ddekit_uint16_t;
+ typedef signed int         ddekit_int32_t;
+ typedef unsigned int       ddekit_uint32_t;
+ 
++#ifdef __x86_64__
+ typedef unsigned long      ddekit_addr_t;
++#else
++typedef unsigned long long ddekit_addr_t;
++#endif /* __x86_64__ */
+ 
++typedef void *             ddekit_vaddr_t;
+ #endif
+diff --git a/libddekit/pci.c b/libddekit/pci.c
+index ca16b6f9a..6655787e6 100644
+--- a/libddekit/pci.c
++++ b/libddekit/pci.c
+@@ -8,6 +8,10 @@
+ #include "ddekit/pci.h"
+ #include "config.h"
+ 
++#include <hurd.h>
++#include <device/device.h>
++#include "acpi_U.h"
++
+ #define dbg_this 0
+ 
+ /** PCI descriptor */
+@@ -399,7 +403,41 @@ void ddekit_pci_set_master(struct ddekit_pci_dev *dev)
+ 	//TODO l4io_pci_set_master(dev->l4dev.handle);
+ }
+ 
++static error_t
++find_gsi_from_acpi(int bus, int slot, int func, int *irq)
++{
++  mach_port_t devices, acpi;
++
++  error_t err = get_privileged_ports(NULL, &devices);
++  if (err)
++    return err;
++
++  if (devices == MACH_PORT_NULL)
++    return ENODEV;
++
++  err = device_open(devices, D_READ, "acpi", &acpi);
++  mach_port_deallocate(mach_task_self(), devices);
++  if (!err)
++    {
++      err = acpi_get_pci_irq(acpi, bus, slot, func, irq);
++      device_close(acpi);
++    }
++
++  return err;
++}
++
+ int ddekit_pci_irq_enable(int bus, int slot, int func, int pin, int *irq)
+ {
+-	return 0;
++  int gsi = -1;
++
++  if (find_gsi_from_acpi(bus, slot, func, &gsi))
++    {
++      ddekit_printf("Cannot find gsi for: %d:%d:%d\n", bus, slot, func);
++    }
++  else if (gsi >= 0)
++    {
++      *irq = gsi;
++    }
++
++  return 0;
+ }
+diff --git a/libddekit/pgtab.c b/libddekit/pgtab.c
+index 78e38eab2..30f2d7c51 100644
+--- a/libddekit/pgtab.c
++++ b/libddekit/pgtab.c
+@@ -56,14 +56,14 @@ static struct entry *get_entry_from_phys (const ddekit_addr_t phys)
+ 	return NULL;
+ }
+ 
+-static struct entry *get_entry_from_virt (const ddekit_addr_t virt)
++static struct entry *get_entry_from_virt (const ddekit_vaddr_t virt)
+ {
+ 	int i;
+ 
+ 	for (i = 0; i < num_regions; i++)
+ 	{
+-		if ((ddekit_addr_t) regions[i].virtual <= virt
+-		    && ((ddekit_addr_t) regions[i].virtual)
++		if ((ddekit_vaddr_t) regions[i].virtual <= virt
++		    && ((ddekit_vaddr_t) regions[i].virtual)
+ 		    + regions[i].size > virt)
+ 			return &regions[i];
+ 	}
+@@ -80,7 +80,7 @@ ddekit_addr_t ddekit_pgtab_get_physaddr(const void *virtual)
+ {
+ 	struct entry *e;
+ 	pthread_mutex_lock (&lock);
+-	e = get_entry_from_virt ((ddekit_addr_t) virtual);
++	e = get_entry_from_virt ((ddekit_vaddr_t) virtual);
+ 	if (e)
+ 	{
+ 		ddekit_addr_t phys = e->physical + (virtual - e->virtual);
+@@ -99,7 +99,7 @@ ddekit_addr_t ddekit_pgtab_get_physaddr(const void *virtual)
+  * \param physical  physical address
+  * \return virtual address or 0
+  */
+-ddekit_addr_t ddekit_pgtab_get_virtaddr(const ddekit_addr_t physical)
++ddekit_vaddr_t ddekit_pgtab_get_virtaddr(const ddekit_addr_t physical)
+ {
+ 	struct entry *e;
+ 
+@@ -107,7 +107,7 @@ ddekit_addr_t ddekit_pgtab_get_virtaddr(const ddekit_addr_t physical)
+ 	e = get_entry_from_phys (physical);
+ 	if (e)
+ 	{
+-		ddekit_addr_t virt = (ddekit_addr_t) e->virtual 
++		ddekit_vaddr_t virt = (ddekit_vaddr_t) e->virtual
+ 			+ (physical - e->physical);
+ 		pthread_mutex_unlock (&lock);
+ 		return virt;
+@@ -116,7 +116,7 @@ ddekit_addr_t ddekit_pgtab_get_virtaddr(const ddekit_addr_t physical)
+ 
+ 
+ 	ddekit_printf ("a physical address %p doesn't exist.\n", physical);
+-	return -1;
++	return 0;
+ }
+ 
+ // TODO
+@@ -141,7 +141,7 @@ int ddekit_pgtab_get_size(const void *virtual)
+ {
+ 	struct entry *e;
+ 	pthread_mutex_lock (&lock);
+-	e = get_entry_from_virt ((ddekit_addr_t) virtual);
++	e = get_entry_from_virt ((ddekit_vaddr_t) virtual);
+ 	if (e)
+ 	{
+ 		int size = e->size;
+@@ -164,7 +164,7 @@ void ddekit_pgtab_clear_region(void *virtual, int type)
+ 	struct entry *e;
+ 
+ 	pthread_mutex_lock (&lock);
+-	e = get_entry_from_virt ((ddekit_addr_t) virtual);
++	e = get_entry_from_virt ((ddekit_vaddr_t) virtual);
+ 	if (e)
+ 	{
+ 		*e = regions[num_regions - 1];
+diff --git a/libddekit/printf.c b/libddekit/printf.c
+index 5c3cd7426..5751243c9 100644
+--- a/libddekit/printf.c
++++ b/libddekit/printf.c
+@@ -15,6 +15,7 @@
+ #include "ddekit/printf.h"
+ 
+ extern boolean_t using_std;
++#pragma weak using_std
+ static FILE *output;
+ 
+ /**
+@@ -74,7 +75,7 @@ int ddekit_vprintf(const char *fmt, va_list va)
+ 
+ int log_init (void)
+ {
+-	if (using_std) {
++	if (&using_std && using_std) {
+ 		output = stderr;
+ 	}
+ 	else {
+diff --git a/libddekit/resources.c b/libddekit/resources.c
+index 838161b97..4cbf2fcb4 100644
+--- a/libddekit/resources.c
++++ b/libddekit/resources.c
+@@ -77,7 +77,7 @@ static memory_object_t get_physmem_object(void)
+  * \return 0	 success
+  * \return -1	 error
+  */
+-int ddekit_request_mem(ddekit_addr_t start, ddekit_addr_t count, ddekit_addr_t *vaddr) {
++int ddekit_request_mem(ddekit_addr_t start, ddekit_addr_t count, ddekit_vaddr_t *vaddr) {
+ 	memory_object_t iopl_mem;
+ 	kern_return_t err;
+ 	*vaddr = 0;
