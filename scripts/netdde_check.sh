@@ -5,7 +5,11 @@
 #   - no 64-bit BAR was taken away: netdde sizes the BARs of every device
 #     on the bus, and one that writes 0 into a BAR above 4 GiB leaves
 #     that device unmapped;
-#   - data still moves over netdde's e1000, in both directions.
+#   - data still moves over netdde's e1000, in both directions;
+#   - the network outlives more packets than the guest can take.  The card
+#     then reports receive overruns, and netdde's interrupt handler used to
+#     clear the receive ring at each: without the addresses of its buffers
+#     the card drops every packet from then on.
 #
 # pci-testdev's "membar" is such a BAR.  Because it cannot be placed below
 # 4 GiB, the firmware moves the other 64-bit BARs above it as well.
@@ -19,6 +23,13 @@ export GUIX_OS="${GUIX_OS:-$ROOT/guix/hurd64-hurdkit.scm}"
 export GUIX_NIC=e1000
 MEMBAR="${NETDDE_MEMBAR:-2G}"
 DATA_MIB="${NETDDE_DATA_MIB:-32}"
+# The port of the host whose datagrams go to the guest, and how many each of
+# the bursts has.
+UDP_PORT="${NETDDE_UDP_PORT:-2241}"
+BURSTS="${NETDDE_BURSTS:-3}"
+BURST_PACKETS="${NETDDE_BURST_PACKETS:-200000}"
+# After a burst the guest is slow at first; a dead network stays silent.
+PATIENCE="${NETDDE_PATIENCE:-120}"
 status=0
 started=0
 tmp="$(mktemp -d)" || exit 1
@@ -76,6 +87,30 @@ fi
 if grep -a 'BAR[0-5]: 64 bit' "$tmp/bars" | grep -a -q 'at 0xffffffffffffffff\|not mapped'; then
     fail "a 64-bit BAR is no longer mapped"
 fi
+
+# Datagrams to a port nobody listens on, one for each write.
+guix_vm monitor "hostfwd_add net0 udp:127.0.0.1:$UDP_PORT-:9" >"$tmp/forward"
+if grep -a -q -i 'could not\|invalid\|error' "$tmp/forward"; then
+    cat "$tmp/forward"
+    fail "the guest cannot be sent datagrams"
+fi
+for ((burst = 1; burst <= BURSTS; burst++)); do
+    timeout 120 dd if=/dev/zero bs=64 count="$BURST_PACKETS" status=none \
+        >"/dev/udp/127.0.0.1/$UDP_PORT" || fail "burst $burst was not sent"
+    since=$SECONDS answer=
+    while ((SECONDS - since < PATIENCE)); do
+        if timeout 30 bash "$ROOT/scripts/guix_vm.sh" ssh root true 2>/dev/null; then
+            answer=$((SECONDS - since))
+            break
+        fi
+        sleep 1
+    done
+    if [[ -z "$answer" ]]; then
+        fail "the network is dead: no answer for $PATIENCE s after burst $burst of $BURST_PACKETS packets"
+        break
+    fi
+    echo "# burst $burst of $BURST_PACKETS packets: the guest answers after $answer s"
+done
 
 if ((status == 0)); then
     echo "netdde_check: PASS"

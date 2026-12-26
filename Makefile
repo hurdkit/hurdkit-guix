@@ -124,7 +124,8 @@ haskell-probe-check:
 	@bash scripts/haskell_probe_check.sh
 
 # --- netdde on a Hurd guest with a 64-bit BAR above 4 GiB: the BARs
-# keep their addresses, and data moves over e1000. ---
+# keep their addresses, data moves over e1000, and the network outlives more
+# packets than the guest can take. ---
 
 .PHONY: netdde-check
 

@@ -124,6 +124,13 @@ sources NEW-HURD was built from, so that the two halves match."
   (package
     (inherit netdde)
     (name "netdde-hurdkit")
+    (source
+     (origin
+       (inherit (package-source netdde))
+       (patches (append (origin-patches (package-source netdde))
+                        ;; Without it a burst of packets ends the e1000's
+                        ;; network until the next boot.
+                        (list (hurdkit-patch "netdde-e1000-overrun.patch"))))))
     (inputs
      (modify-inputs (package-inputs netdde)
        (replace "hurd" new-hurd)))

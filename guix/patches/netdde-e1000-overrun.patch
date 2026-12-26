@@ -1,0 +1,49 @@
+netdde keeps its changes to the Linux drivers in its file "patch".  One of
+them, from 2012, clears the receive ring of the e1000 whenever the card reports a
+receive overrun.  It was written for a QEMU which took an empty ring for a full
+one and filled it before the driver had put any buffer into it; QEMU mended that
+in the same year (its commit e5b8b0d4ba29).
+
+Clearing the ring also clears the addresses of the buffers, and the driver writes
+an address only into a descriptor it has finished with.  When overruns follow
+each other, it ends with a ring which it believes to be full of buffers and in
+which the card finds none.  Every further packet is then an overrun again: the
+network is dead until the next boot.
+
+An overrun needs nothing of the interrupt handler.  The driver's poll takes the
+packets which are there and gives the buffers back to the card.
+
+--- a/patch
++++ b/patch
+@@ -62,31 +62,3 @@
+  		spin_unlock_irqrestore(&tp->lock, flags);
+  	}
+  	spin_unlock(&tp->rx_lock);
+-
+-Work around a bug in qemu which makes it fill the ring at initialization if a
+-packet comes at the wrong time.
+-
+---- dde/e1000/e1000_main.c
+-+++ dde/e1000/e1000_main.c
+-@@ -3759,6 +3759,21 @@ static irqreturn_t e1000_intr(int irq, void *data)
+- 	if (unlikely((!icr) || test_bit(__E1000_DOWN, &adapter->flags)))
+- 		return IRQ_NONE;  /* Not our interrupt */
+- 
+-+	if (unlikely(icr & E1000_ICR_RXO)) {
+-+		/* Receive Overrun */
+-+		u32 rctl;
+-+		int i;
+-+		rctl = er32(RCTL);
+-+		ew32(RCTL, rctl & ~E1000_RCTL_EN);
+-+		for (i = 0; i < adapter->num_rx_queues; i++) {
+-+			memset(adapter->rx_ring[i].desc, 0, adapter->rx_ring[i].size);
+-+			adapter->rx_ring[i].next_to_clean = 0;
+-+		}
+-+		ew32(RDH, 0);
+-+		ew32(RCTL, rctl);
+-+		adapter->netdev->stats.rx_fifo_errors++;
+-+	}
+-+
+- 	if (unlikely(icr & (E1000_ICR_RXSEQ | E1000_ICR_LSC))) {
+- 		hw->get_link_status = 1;
+- 		/* guard against interrupt when we're going down */
