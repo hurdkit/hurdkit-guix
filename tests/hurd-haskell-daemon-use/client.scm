@@ -16,6 +16,23 @@
 ;;;   build DRV              one client: ask for DRV without substitutes.
 ;;;   build-subst DRV URL    one client: ask for DRV with URL as the only
 ;;;                          substitute server.
+;;;   slots-limit GATE       a request with limit 4 ends; afterwards two
+;;;                          clients with limit 1 run one builder at a time
+;;;                          (the higher limit ended with its request)
+;;;   slots-turns GATE       with daemon limit 1, clients holding limit 1
+;;;                          connections take turns for build slots: while
+;;;                          H's x runs, A (limit 1) asks for V and W, then B
+;;;                          (limit 1) for U and C (limit 1) for Z.  After X,
+;;;                          V or W comes first, U next, Z next, and A's other
+;;;                          build last; never two at once.
+;;;   wal-leave DB STORE NAME TEXT READY
+;;;                          initialize DB from the store schema, open it
+;;;                          with a SQLite VFS which has shared memory,
+;;;                          turn write-ahead logging on in exclusive locking
+;;;                          mode, register an item whose content is TEXT at
+;;;                          STORE/mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm-NAME in
+;;;                          the log alone, write READY and wait to be
+;;;                          killed (leaving the log behind).
 ;;;   idle GATE              connect, record it (GATE/idle-connected), wait
 ;;;                          for GATE/idle-go, then use the connection.
 ;;;   state PATH             whether PATH is valid and its text, newlines
@@ -28,6 +45,8 @@
              (guix derivations)
              (guix daemon-sessions)
              ((guix base16) #:select (base16-string->bytevector))
+             (ice-9 threads)
+             (srfi srfi-1)
              (srfi srfi-34)
              (srfi srfi-35)
              (ice-9 match)
@@ -35,7 +54,8 @@
 
 (define (usage)
   (display "usage: client.scm fod NAME HEX GATE | item GATE NONCE TAG | \
-hold GATE NONCE | build DRV | build-subst DRV URL | idle GATE | state PATH | ask\n")
+hold GATE NONCE | build DRV | build-subst DRV URL | idle GATE | state PATH | ask | \
+slots-turns GATE | slots-limit GATE | wal-leave DB STORE NAME TEXT READY\n")
   (exit 2))
 
 (define (lookup-program name)
@@ -105,7 +125,7 @@ exit 1
                         (list gate nonce)
                         #:programs '("sleep")))))
 
-(define (connect substitute-urls)
+(define* (connect substitute-urls #:optional (max-jobs #f))
   (let ((store (open-connection)))
     (set-build-options store
                        #:use-substitutes? (pair? substitute-urls)
@@ -113,7 +133,8 @@ exit 1
                                              substitute-urls
                                              '(""))
                        #:fallback? #f
-                       #:offload? #f)
+                       #:offload? #f
+                       #:max-build-jobs max-jobs)
     store))
 
 (define (cmd-build drv substitute-urls)
@@ -207,6 +228,197 @@ exit 1
            sessions)
           (exit 0)))))
 
+;; With the daemon's limit at 1 and every client at limit 1, clients waiting
+;; for a build slot take turns: after H's x (blocked), A asks for v and w, then
+;; B for u, then C for z.  The order after x must be {v or w}, u, z, then the
+;; other of A's two, and no two builders run at once.
+(define (cmd-slots-turns gate)
+  (define (started)
+    (filter (lambda (name)
+              (file-exists? (string-append gate "/" name "-started")))
+            '("v" "w" "u" "z")))
+  (define (release name)
+    (call-with-output-file (string-append gate "/release-" name)
+      (lambda (port) (display "go\n" port))))
+  (define (release-all)
+    (for-each release '("x" "v" "w" "u" "z")))
+  (define (wait-for name seconds)
+    (let loop ((n 0))
+      (unless (file-exists? (string-append gate "/" name))
+        (when (>= n (* seconds 10))
+          (release-all)
+          (error "timed out waiting for" name))
+        (usleep 100000)
+        (loop (+ n 1)))))
+  (define (next served)
+    (let loop ((tries 0))
+      (let ((new (lset-difference string=? (started) served)))
+        (cond ((= (length new) 1) (car new))
+              ((pair? new)
+               (error "more than one build started at once" new))
+              (else
+               (when (> tries 300)
+                 (error "no further build started" served))
+               (usleep 100000)
+               (loop (+ tries 1)))))))
+  (define (build-with store drvs)
+    (guard (c ((store-protocol-error? c)
+               (error "build failed" (store-protocol-error-message c))))
+      (build-derivations store drvs)))
+  (let* ((warm (connect '() 1))
+         (drv-x (blocked-drv warm gate "x"))
+         (drv-v (blocked-drv warm gate "v"))
+         (drv-w (blocked-drv warm gate "w"))
+         (drv-u (blocked-drv warm gate "u"))
+         (drv-z (blocked-drv warm gate "z"))
+         (h (connect '() 1))
+         (a (connect '() 1))
+         (b (connect '() 1))
+         (c (connect '() 1))
+         (threads '()))
+    (dynamic-wind
+      (lambda () #t)
+      (lambda ()
+        (let ((t-h (begin-thread (build-with h (list drv-x)))))
+          (set! threads (cons t-h threads))
+          (wait-for "x-started" 60)
+          (let ((t-a (begin-thread (build-with a (list drv-v drv-w)))))
+            (set! threads (cons t-a threads))
+            (usleep 2000000)
+            (let ((t-b (begin-thread (build-with b (list drv-u)))))
+              (set! threads (cons t-b threads))
+              (usleep 2000000)
+              (let ((t-c (begin-thread (build-with c (list drv-z)))))
+                (set! threads (cons t-c threads))
+                (usleep 2000000)
+                (release "x")
+                (let loop ((served '()))
+                  (if (< (length served) 3)
+                      (let ((name (next served)))
+                        (format #t "SERVED ~a~%" name)
+                        (force-output)
+                        (release name)
+                        (loop (append served (list name))))
+                      (begin
+                        (format #t "SERVED-THREE ~s~%" served)
+                        (force-output)
+                        (unless (and (member (car served) '("v" "w"))
+                                     (equal? (cdr served) '("u" "z")))
+                          (error "the clients which wait did not take turns"
+                                 served))))))
+                (release-all)
+                (for-each (lambda (t) (join-thread t)) (reverse threads))))))
+      (lambda ()
+        (release-all)
+        (for-each (lambda (t) (false-if-exception (cancel-thread t))) threads)))
+    (format #t "SLOTS-TURNS-OK~%")
+    (exit 0)))
+
+(define (blocked-drv store gate name)
+  (script-derivation
+   store (string-append "hs-use-slot-" name)
+   (string-append
+    "echo $$ > '" gate "/pid-" name "'\n"
+    "printf started > '" gate "/" name "-started'\n"
+    "while ! test -e '" gate "/release-" name "'; do\n"
+    "  '" (lookup-program "sleep") "' 1\n"
+    "done\n"
+    "printf 'done-" name "\\n' > \"$out\"\n")
+   '() #:programs '("sleep")))
+
+;; A client which asked for more jobs and finished does not leave the
+;; daemon's limit raised: with B (limit 1) building y and C (limit 1) asking
+;; for z, z starts only once y has ended.
+(define (cmd-slots-limit gate)
+  (define (release name)
+    (call-with-output-file (string-append gate "/release-" name)
+      (lambda (port) (display "go\n" port))))
+  (define (release-all) (for-each release '("y" "z")))
+  (define (exists? name) (file-exists? (string-append gate "/" name)))
+  (define (wait-for name seconds)
+    (let loop ((n 0))
+      (unless (exists? name)
+        (when (>= n (* seconds 10))
+          (release-all)
+          (error "timed out waiting for" name))
+        (usleep 100000)
+        (loop (+ n 1)))))
+  (define (build-with store drvs)
+    (guard (c ((store-protocol-error? c)
+               (error "build failed" (store-protocol-error-message c))))
+      (build-derivations store drvs)))
+  (let* ((warm (connect '() 1))
+         (plain-w (script-derivation warm "hs-use-slot-w" "printf w > \"$out\"\n" '()))
+         (drv-y (blocked-drv warm gate "y"))
+         (drv-z (blocked-drv warm gate "z"))
+         (a (connect '() 4))
+         (b (connect '() 1))
+         (c (connect '() 1))
+         (threads '()))
+    (build-with a (list plain-w))
+    (dynamic-wind
+      (lambda () #t)
+      (lambda ()
+        (let ((t-b (begin-thread (build-with b (list drv-y)))))
+          (set! threads (cons t-b threads))
+          (wait-for "y-started" 60)
+          (let ((t-c (begin-thread (build-with c (list drv-z)))))
+            (set! threads (cons t-c threads))
+            (let loop ((n 0))
+              (when (exists? "z-started")
+                (release-all)
+                (error "z started while y held the one build slot"))
+              (when (< n 50)
+                (usleep 100000)
+                (loop (+ n 1))))
+            (release "y")
+            (wait-for "z-started" 60)
+            (release "z")
+            (for-each (lambda (t) (join-thread t)) (reverse threads)))))
+      (lambda ()
+        (release-all)
+        (for-each (lambda (t) (false-if-exception (cancel-thread t))) threads)))
+    (format #t "SLOTS-LIMIT-OK~%")
+    (exit 0)))
+
+;; Leave a store database in write-ahead-log mode as a writer with shared
+;; memory which is killed leaves it: initialize dbfile from schema, open it
+;; with the default VFS of the client's guile-sqlite3 (which has shared memory
+;; and fcntl locks, unlike the daemon's flock VFS on Hurd), put it in
+;; write-ahead-log mode in exclusive locking mode, register one item in the
+;; log, write ready and wait to be killed.
+(define (cmd-wal-leave dbfile store name text ready)
+  (use-modules (sqlite3) (guix store database))
+  (let* ((schema (or (sql-schema)
+                     (search-path %load-path "guix/store/schema.sql")))
+         (init (sqlite-open dbfile)))
+    (sqlite-exec init (call-with-input-file schema get-string-all))
+    (sqlite-close init))
+  (let* ((path (string-append store "/" (make-string 32 #\m) "-" name))
+         (db (sqlite-open dbfile)))
+    (call-with-output-file path (lambda (port) (display text port)))
+    (chmod path #o444)
+    (sqlite-exec db "pragma busy_timeout=60000;")
+    (sqlite-exec db "pragma locking_mode=exclusive;")
+    (let* ((statement (sqlite-prepare db "pragma journal_mode=wal;"))
+           (row (sqlite-step statement)))
+      (sqlite-finalize statement)
+      (unless (and (vector? row) (= (vector-length row) 1)
+                   (string-ci=? (vector-ref row 0) "wal"))
+        (error "the database could not be put in write-ahead-log mode" row)))
+    (sqlite-exec db "pragma synchronous=full;")
+    (sqlite-exec db "pragma wal_autocheckpoint=0;")
+    (sqlite-exec db "begin immediate;")
+    (sqlite-exec db (string-append
+                     "INSERT INTO ValidPaths (path, hash, registrationTime, narSize, deriver) "
+                     "VALUES ('" path "', 'sha256:" (make-string 64 #\0)
+                     "', 1700000000, " (number->string (+ 100 (string-length text))) ", NULL)"))
+    (sqlite-exec db "commit;")
+    (call-with-output-file ready
+      (lambda (port) (display path port) (newline)))
+    (force-output)
+    (let loop () (usleep 100000) (loop))))
+
 (match (command-line)
   ((_ "fod" name hex gate) (cmd-fod name hex gate))
   ((_ "item" gate nonce tag) (cmd-item gate nonce tag))
@@ -216,4 +428,8 @@ exit 1
   ((_ "idle" gate) (cmd-idle gate))
   ((_ "state" path) (cmd-state path))
   ((_ "ask") (cmd-ask))
+  ((_ "slots-turns" gate) (cmd-slots-turns gate))
+  ((_ "slots-limit" gate) (cmd-slots-limit gate))
+  ((_ "wal-leave" dbfile store name text ready)
+   (cmd-wal-leave dbfile store name text ready))
   (_ (usage)))

@@ -24,7 +24,7 @@ hurd-epoll-shim are Guix packages at pinned commits, in
 ```sh
 nix develop                  # the pinned goonix and the host tools
 make guix-test               # scripts and declarations; boots nothing
-make haskell-daemon-use-check   # Haskell daemon in use: substitutes, a package, gc, restart (tests/hurd-haskell-daemon-use/README.md)
+make haskell-daemon-use-check   # Haskell daemon in use: substitutes, a package, gc, restart, build slots, WAL (tests/hurd-haskell-daemon-use/README.md)
 make guix-image guix-start   # build the plain guest, boot it, wait for SSH
 make guix-ssh                # a root shell in it
 make guix-stop
