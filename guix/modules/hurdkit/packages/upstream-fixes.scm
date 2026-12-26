@@ -1,7 +1,7 @@
 ;;; Fixes which upstream's Hurd and glibc have and Hurdkit's pins do not yet.
 ;;; They are for the guests for development and tests; the released guest has
 ;;; exactly the versions of the pins and none of these
-;;; (guix/hurd64-hurdkit-release.scm asks for #:upstream-fixes? #f).  Each patch
+;;; (guix/hurd64-hurdkit-release.scm asks for #:guest 'released).  Each patch
 ;;; is one upstream commit, named in its header, and goes when the pin has it:
 ;;; it then no longer applies.
 ;;;
@@ -15,7 +15,9 @@
   #:use-module (hurdkit packages libc)
   #:use-module (hurdkit utils)
   #:export (hurd-hurdkit/upstream-fixes
-            with-glibc-upstream-fixes))
+            with-glibc-upstream-fixes
+            hurd-upstream-fixes-patches
+            glibc-upstream-fixes-patches))
 
 (define %hurd-fixes
   '(;; any user could power the machine off
@@ -50,6 +52,16 @@
     ;; tanhf64 and tanhf32x ran the FMA code on a processor without it
     ;; (BZ 34465)
     "glibc-upstream-x86-64-tanh-aliases.patch"))
+
+(define (hurd-upstream-fixes-patches)
+  "Files of patches of (hurdkit packages upstream-fixes) for the Hurd, as
+file-like objects, to append to a source's own patches."
+  (map (lambda (name) (local-file (hurdkit-patch name))) %hurd-fixes))
+
+(define (glibc-upstream-fixes-patches)
+  "Files of patches of (hurdkit packages upstream-fixes) for glibc, as
+file-like objects, to append to a source's own patches."
+  (map (lambda (name) (local-file (hurdkit-patch name))) %glibc-fixes))
 
 (define hurd-hurdkit/upstream-fixes
   (hurd-hurdkit/hk-libc-with (map hurdkit-patch %hurd-fixes)))

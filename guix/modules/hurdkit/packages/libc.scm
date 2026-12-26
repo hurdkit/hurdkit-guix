@@ -33,7 +33,8 @@
             hurd-hurdkit/hk-libc-with
             gnumach-hurdkit-headers
             hurdkit-cross-kernel-headers
-            libirqhelp-hurdkit))
+            libirqhelp-hurdkit
+            hurdkit-built-with))
 
 (define %hurd-triplet "x86_64-pc-gnu")
 
@@ -568,11 +569,13 @@
     (patches (append (origin-patches source)
                      (map hurdkit-patch patches)))))
 
-(define (build-system-with-hurdkit-toolchain system patches)
-  "Return SYSTEM, a build system, with Hurdkit's cross toolchain in place of
-the implicit one, with variants of the inputs it adds for the target by
-itself, and with PATCHES, files of guix/patches, applied to the source of a
-cross build.  Native builds stay as they are."
+(define* (build-system-with-hurdkit-toolchain system patches #:key
+                                              (tool hurdkit-cross-tool)
+                                              (input-map hurdkit-target-input))
+  "Return SYSTEM, a build system, with Hurdkit's cross toolchain (TOOL) in place
+of the implicit one, with variants of the inputs it adds for the target by
+itself (INPUT-MAP), and with PATCHES, files of guix/patches, applied to the
+source of a cross build.  Native builds stay as they are."
   (build-system
     (inherit system)
     (lower
@@ -589,13 +592,13 @@ cross build.  Native builds stay as they are."
              (bag
                (inherit lowered)
                (build-inputs
-                (map hurdkit-cross-tool (bag-build-inputs lowered)))
+                (map tool (bag-build-inputs lowered)))
                ;; The package's own inputs are variants already; a build
                ;; system adds more, like the perl of perl-build-system.
                (host-inputs
-                (map hurdkit-target-input (bag-host-inputs lowered)))
+                (map input-map (bag-host-inputs lowered)))
                (target-inputs
-                (map hurdkit-cross-tool (bag-target-inputs lowered))))
+                (map tool (bag-target-inputs lowered))))
              lowered))))))
 
 ;; Every target input gets a variant, also the programs that the Hurd's
@@ -728,3 +731,38 @@ toolchain, together with its target inputs."
 
 (define hurd-hurdkit/hk-libc
   (hurd-hurdkit/hk-libc-with '()))
+
+;; Return P, marked as built so a guest's transformation leaves it alone,
+;; built with CROSS-GCC and CROSS-LIBC instead of the pinned cross gcc and
+;; glibc, and with HURD-PACKAGE in place of 'hurd'/'hurd-hurdkit' inputs.  For
+;; statically linked programs of a guest whose glibc arrives by a graft: a
+;; graft does not change what was linked in already.
+(define (hurdkit-built-with p cross-gcc cross-libc hurd-package)
+  (define (tool input)
+    (match (hurdkit-cross-tool input)
+      (("cross-gcc" _ . rest)
+       (cons* "cross-gcc" cross-gcc rest))
+      (((and label (or "cross-libc" "cross-libc:static")) _ . rest)
+       (cons* label cross-libc rest))
+      (other other)))
+  (define (input-map input)
+    (match input
+      ((label (? package? in) . outputs)
+       (if (and hurd-package (member label '("hurd" "hurd-hurdkit")))
+           (cons* label hurd-package outputs)
+           (hurdkit-target-input input)))
+      (_ input)))
+  (let ((variant
+         (package
+           (inherit (with-mark p))
+           (build-system
+            (build-system-with-hurdkit-toolchain
+             (package-build-system p)
+             (hurdkit-source-patches p)
+             #:tool tool
+             #:input-map input-map))
+           (inputs (map input-map (package-inputs p)))
+           (propagated-inputs
+            (map input-map (package-propagated-inputs p))))))
+    (hashq-set! %hurdkit-unchanged variant #t)
+    variant))

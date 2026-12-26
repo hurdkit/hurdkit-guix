@@ -263,6 +263,20 @@ changed them. Before a build, `tests/toolchain-cycle.t` and
 `tests/target-libc.t` say whether the toolchain needs itself, and whether a
 package would still be built from goonix's glibc.
 
+### Guests with all open requests
+
+`operating-system-on-hurdkit` takes `#:guest`: `'development` (default: pins plus upstream's fixes), `'released` (pins alone) or `'open-requests` (branch `open-requests` of our forks plus upstream's fixes).
+
+`guix/hurd64-open-requests.scm` is the Haskell daemon guest on these parts for two processors (`default_pset_cpus=2`).
+
+Build and boot it with:
+```sh
+GUIX_OS=$PWD/guix/hurd64-open-requests.scm GUIX_CPUS=2 GUIX_ROOT_DISK=virtio-blk GUIX_NIC=virtio bash scripts/guix_vm.sh image
+GUIX_OS=$PWD/guix/hurd64-open-requests.scm GUIX_CPUS=2 GUIX_ROOT_DISK=virtio-blk GUIX_NIC=virtio bash scripts/guix_vm.sh start
+```
+
+Move a pin in `guix/modules/hurdkit/packages/open-requests.scm` (commit and hash together); which requests are open is in hurdkit/hurdkit#62.
+
 ### Release images
 
 The released image is `guix/hurd64-hurdkit-release.scm`: the guest of
