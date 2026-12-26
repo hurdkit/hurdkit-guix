@@ -106,8 +106,9 @@ haskell-daemon-check:
 	@bash scripts/haskell_daemon_check.sh
 
 # --- The Haskell daemon used as a system uses it (guix/hurd64-haskell-direct.scm):
-# substitutes, a package built from source, garbage collection and a service
-# restart.  See tests/hurd-haskell-daemon-use/README.md. ---
+# substitutes, a package built from source, garbage collection, a service
+# restart, build slots and a store database left in write-ahead-log mode.
+# See tests/hurd-haskell-daemon-use/README.md. ---
 
 .PHONY: haskell-daemon-use-check
 

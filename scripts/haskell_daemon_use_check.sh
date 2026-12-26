@@ -13,6 +13,12 @@
 #                building one, then the interrupted derivation again, while
 #                the builder of the first attempt, if it lives on, writes
 #                into the output
+#   slots        clients with limit 1 take turns for build slots, and two
+#                clients with limit 1 build one at a time after another
+#                client's higher limit has ended
+#   wal          a store database left in write-ahead-log mode with a
+#                committed item in the log alone is set back to a rollback
+#                journal at daemon start, with the item intact
 #
 # Every part is run and reported on its own: a failed part does not stop
 # the others, and the guest is booted again when a part leaves it
@@ -32,7 +38,26 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export GUIX_DIR="${GUIX_DIR:-$ROOT/img/guix-hs-use}"
-export GUIX_SSH_PORT="${GUIX_SSH_PORT:-2237}"
+listening() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+# Pick a free port when none is given, so two gates on one machine do not
+# collide on one fixed port.
+free_port() {
+    local p tries=0
+    while (( tries < 200 )); do
+        p=$(( 20000 + RANDOM % 20000 + RANDOM % 100 ))
+        if [ "$p" != "${GUIX_SSH_PORT:-}" ] && ! listening "$p" &&
+            ! ps -eo args | grep -E "(:|port=)$p([ -]|$)" | grep -qE 'qemu-system|guix publish'; then
+            printf '%s\n' "$p"
+            return 0
+        fi
+        tries=$(( tries + 1 ))
+    done
+    return 1
+}
+if [ -z "${GUIX_SSH_PORT:-}" ]; then
+    GUIX_SSH_PORT="$(free_port)" || { echo "haskell-daemon-use-check: no free SSH port found" >&2; exit 1; }
+fi
+export GUIX_SSH_PORT
 export GUIX_OS="${GUIX_OS:-$ROOT/guix/hurd64-haskell-direct.scm}"
 export GUIX_CPUS="${GUIX_CPUS:-2}"
 export GUIX_MEMORY="${GUIX_MEMORY:-4096}"
@@ -42,12 +67,13 @@ export GUIX_NIC="${GUIX_NIC:-virtio}"
 # room for the package's inputs
 export GUIX_IMAGE_OPTS="${GUIX_IMAGE_OPTS:---image-size=8G}"
 GUIX="${GUIX:-guix}"
-PARTS="${HASKELL_USE_PARTS:-substitutes package gc restart}"
+PARTS="${HASKELL_USE_PARTS:-substitutes package gc restart slots wal}"
 PACKAGE="${HASKELL_USE_PACKAGE:-hello}"
-PUBLISH_PORT="${HASKELL_USE_PUBLISH_PORT:-8237}"
+PUBLISH_PORT="${HASKELL_USE_PUBLISH_PORT:-}"
 FIXTURES="$ROOT/tests/hurd-haskell-daemon-use"
 GUEST_BASE=/tmp/hs-use
-declare -A LIMIT=([substitutes]=1800 [package]=7200 [gc]=7200 [restart]=3600)
+declare -A LIMIT=([substitutes]=1800 [package]=7200 [gc]=7200 [restart]=3600
+                  [slots]=1800 [wal]=1800)
 declare -A RESULT=()
 status=0
 started=0
@@ -84,17 +110,18 @@ cleanup() {
 }
 trap cleanup EXIT
 
-listening() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
-
 # the server of the substitutes part: a key of its own, one item, and
 # "guix publish" on the loopback, which the guest reaches at 10.0.2.2
 ITEM_NAME="" ITEM_PATH="" ITEM_HEX="" ITEM_TEXT=""
 serve_item() {
     local nonce="$1" n=0 assignments
-    if listening "$PUBLISH_PORT"; then
+    if [ -z "$PUBLISH_PORT" ]; then
+        PUBLISH_PORT="$(free_port)" || { echo "no free port for guix publish"; return 1; }
+    elif listening "$PUBLISH_PORT"; then
         echo "port $PUBLISH_PORT is in use"
         return 1
     fi
+    echo "publish port $PUBLISH_PORT"
     ITEM_NAME="hs-use-substitute-$nonce"
     ITEM_TEXT="substituted-$nonce"
     printf '%s\n' "$ITEM_TEXT" > "$work/item" || return 1
@@ -222,7 +249,7 @@ for part in $PARTS; do
     case "$part" in
         substitutes) serve_item "$nonce" || echo "# the substitute server could not be set up" ;;
         package) collect_inputs || echo "# the inputs of $PACKAGE could not be collected" ;;
-        gc|restart) ;;
+        gc|restart|slots|wal) ;;
         *) echo "haskell-daemon-use-check: unknown part $part" >&2; exit 2 ;;
     esac
 done

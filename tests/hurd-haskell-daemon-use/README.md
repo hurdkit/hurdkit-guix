@@ -14,12 +14,14 @@ answers over SSH is booted again before the next part.
   `timeout`, all of which `nix develop` provides. `/dev/kvm` is used when
   readable and writable; without KVM the guest runs unaccelerated and every
   part takes several times longer.
-- Free TCP ports on `127.0.0.1`: `GUIX_SSH_PORT` (default `2237`) for SSH to
-  the guest and, for `substitutes`, `HASKELL_USE_PUBLISH_PORT` (default `8237`)
-  on which this host runs `guix publish` for the guest (reached by the guest
-  at `10.0.2.2`, QEMU's host loopback address). Give each run its own `GUIX_DIR`
-  as well if several runs happen on one machine, because `GUIX_DIR` holds the
-  pid file, monitor socket, serial log and disposable boot overlay.
+- Two TCP ports on `127.0.0.1`: `GUIX_SSH_PORT` for SSH to the guest and, for
+  `substitutes`, `HASKELL_USE_PUBLISH_PORT` on which this host runs
+  `guix publish` for the guest (reached by the guest at `10.0.2.2`, QEMU's
+  host loopback address). Both are chosen free by the gate when their
+  variable is unset; set either variable only to choose the port yourself.
+  Give each run its own `GUIX_DIR` if several runs happen on one machine,
+  because `GUIX_DIR` holds the pid file, monitor socket, serial log and
+  disposable boot overlay.
 - For `package`:
   - the inputs of `HASKELL_USE_PACKAGE` (`hello` by default) for `x86_64-gnu`
     must be in this host's store or offered by a substitute server this host
@@ -50,10 +52,12 @@ answers over SSH is booted again before the next part.
 | `package` | 2 h; before that 1 h to collect the inputs on this host and 2 h to import them |
 | `gc` | 2 h |
 | `restart` | 1 h |
+| `slots` | 30 min |
+| `wal` | 30 min |
 
 The script prints `PART-SECONDS <part> <n>` for each part and `GATE-SECONDS <n>`
 for the run from first part to last. `HASKELL_USE_PARTS` selects parts (default
-`substitutes package gc restart`); for example `HASKELL_USE_PARTS=gc` runs one.
+`substitutes package gc restart slots wal`); for example `HASKELL_USE_PARTS=gc` runs one.
 
 ## What each part shows
 
@@ -63,6 +67,15 @@ for the run from first part to last. `HASKELL_USE_PARTS` selects parts (default
 | `package` | the build host collects the build inputs of `HASKELL_USE_PACKAGE` (`hello`) for `x86_64-gnu` without building them, exports and delivers them to the guest; the guest builds the package from source with substitutes off | the inputs cannot be obtained without building or do not fit in the guest's disk, more than the package itself (plus its builder's modules) is left to build, the built program does not run and print its greeting, or the output's recorded deriver is not the derivation built |
 | `gc` | one item is built with a root and one without, then a full `guix gc`, `guix gc --verify=contents`, and a new build | the collection fails, the wrong item is kept or deleted, verification reports damage, or a new derivation does not build afterwards |
 | `restart` | `herd restart guix-daemon` while one client is idle and one is building `hold-builder.sh`'s derivation; the same derivation is then built again while the first builder, if it outlived its daemon, is told to write into the output, and again after the output is valid | `herd restart` fails, a client stays waiting or ends cleanly as if nothing happened, an interrupted output is left valid, the derivation fails to build again, a builder is left holding a lock or session, `guix gc --verify=contents` finds damage, or an old builder changes the rebuilt or valid output |
+| `slots` | on a private store and daemon with `--max-jobs=1`, clients holding limit-1 connections ask for builds while a first build holds the slot: A for two builds, then B and C for one each, and in a second scenario after a client's limit-4 request ends | builds do not go one at a time, or do not take turns (one of A's two, then B, then C), or two clients with limit 1 run at once because a finished request left the daemon's limit raised |
+| `wal` | on a private store and daemon: a client writer opens the store database directly with SQLite, turns on write-ahead logging in exclusive locking mode, registers an item in the log, and is killed; then a fresh daemon starts on that database | the writer fails to leave a non-empty write-ahead log, the daemon fails to start, the database still has write-ahead-log format or a leftover log file before any client connects, or a client of that daemon cannot read the item from the log or build a new item |
+
+`slots` and `wal` run `guix-daemon` from the guest's system profile on stores,
+databases and sockets of their own under the part's work directory and stop
+them afterwards; they do not touch the guest's service. `wal` tests what a
+daemon on GNU/Hurd does with a write-ahead-log database because that SQLite has
+no shared memory between processes; on a system whose SQLite can read such a
+database the `wal` part would fail because a sound database is not set back.
 
 ### A builder that outlives its daemon
 
@@ -80,7 +93,8 @@ build runs nor once the output is valid may its writes change that output.
   server, input collection and delivery, per-part reporting (`PART <part>:
   PASS|FAIL`, `GATE-RESULT PASS|FAIL`).
 - `tests/hurd-haskell-daemon-use/guest-gate.sh`: guest half, run over SSH as
-  root against the running daemon (`substitutes|package|gc|restart`).
+  root against the running daemon (`substitutes|package|gc|restart`) or against
+  its own (`slots|wal`).
 - `tests/hurd-haskell-daemon-use/client.scm`: the guest's store client
   (derivation builders, builds, idle connection, validity, daemon sessions).
 - `tests/hurd-haskell-daemon-use/hold-builder.sh`: builder of the `restart`
@@ -92,7 +106,8 @@ build runs nor once the output is valid may its writes change that output.
   without booting anything.
 
 Environment variables: `GUIX` (the goonix to run, default `guix`), `GUIX_DIR`
-(default `img/guix-hs-use`), `GUIX_SSH_PORT`, `HASKELL_USE_PUBLISH_PORT`,
+(default `img/guix-hs-use`), `GUIX_SSH_PORT` and `HASKELL_USE_PUBLISH_PORT`
+(both chosen free when unset),
 `HASKELL_USE_PARTS`, `HASKELL_USE_PACKAGE`, `GUIX_HOST_SIGNING_KEY`,
 `GUIX_CPUS` (default `2`; set `1` to run on one virtual processor; the
 declaration's kernel is built for several, so `GUIX_CPUS` is what QEMU is given),

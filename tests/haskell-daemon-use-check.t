@@ -7,6 +7,8 @@
 set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT" || exit 1
+# A locale which this system lacks makes every bash print a warning.
+export LC_ALL=C
 HOST=scripts/haskell_daemon_use_check.sh
 FIXTURES=tests/hurd-haskell-daemon-use
 GATE=$FIXTURES/guest-gate.sh
@@ -41,6 +43,11 @@ cat > "$stubs/guix" <<'SH'
 # stand-in for guix in the guest: the store is $S/store, a path is valid
 # when $S/valid/<name> exists, $BREAK names the defect to show
 S=${STUB:?}
+is_wal_socket() { [ -n "${GUIX_DAEMON_SOCKET:-}" ] && [[ "$GUIX_DAEMON_SOCKET" == */s-wal.sock ]]; }
+wal_db_of() {
+    local store="$1"
+    printf '%s/db/db.sqlite' "${store%/store}"
+}
 valid() { : > "$S/valid/${1##*/}"; }
 invalid() { rm -rf "$S/valid/${1##*/}" "$1"; }
 put() { printf '%s\n' "$2" > "$1"; valid "$1"; }
@@ -60,7 +67,11 @@ if [ "$1" = repl ]; then
         build)
             out=${2%.drv}; name=${out##*/}
             case "$name" in
-                item-*) n=${name#item-}; put "$out" "${n##*-}-${n%-*}"; echo "BUILD-OK $2" ;;
+                item-*)
+                    if is_wal_socket && [ -e "$(wal_db_of "${NIX_STORE_DIR:?}")-wal" ]; then
+                        echo "BUILD-FAILED $2"; exit 1
+                    fi
+                    n=${name#item-}; put "$out" "${n##*-}-${n%-*}"; echo "BUILD-OK $2" ;;
                 hold-*)
                     # the real builder, run by this stand-in for the daemon
                     nonce=${name#hold-}
@@ -98,13 +109,52 @@ if [ "$1" = repl ]; then
             while [ ! -e "$S/gate/idle-go" ]; do sleep 0.2; done
             if [ -e "$S/restarted" ]; then echo "IDLE-ERROR closed"; exit 2; fi
             echo IDLE-OK ;;
+        slots-turns)
+            if [ "$BREAK" = turns-not-taken ]; then
+                echo 'guix repl: error: the clients which wait did not take turns ("w" "v" "u")'
+                exit 1
+            fi
+            echo "SERVED w"; echo "SERVED u"; echo "SERVED z"; echo "SLOTS-TURNS-OK" ;;
+        slots-limit)
+            if [ "$BREAK" = limit-stays-raised ]; then
+                echo "guix repl: error: z started while y held the one build slot"
+                exit 1
+            fi
+            echo "SLOTS-LIMIT-OK" ;;
+        wal-leave)
+            # $2 db, $3 store, $4 name, $5 text, $6 ready
+            db=$(wal_db_of "$3")
+            item="$3/mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm-$4"
+            printf '%s' "$5" > "$item"
+            mkdir -p "$(dirname "$db")"
+            printf 'SQLite format 3' > "$db"
+            i=0; while [ "$i" -lt 82 ]; do printf '\000'; i=$((i + 1)); done >> "$db"
+            printf '\002\002' | dd of="$db" bs=1 seek=18 conv=notrunc status=none
+            echo "frames-of-$4" > "$db-wal"
+            [ "$BREAK" = wal-lose-item ] && : > "$item.invalid"
+            echo "$item" > "$6"
+            exec sleep 600 ;;
         state)
-            if [ -e "$S/valid/${2##*/}" ]; then
+            if [[ "${2##*/}" == mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm-* ]]; then
+                wdb="${NIX_STORE_DIR%/store}/db/db.sqlite"
+                if [ -e "$wdb-wal" ] || [ -e "${2}.invalid" ]; then
+                    echo "STATE path=$2 valid=no text="
+                else
+                    echo "STATE path=$2 valid=yes text=$(cat "$2")"
+                fi
+            elif [ -e "$S/valid/${2##*/}" ]; then
                 echo "STATE path=$2 valid=yes text=$( [ -f "$2" ] && tr '\n' '|' < "$2")"
             else
                 echo "STATE path=$2 valid=no text="
             fi ;;
         ask)
+            if is_wal_socket; then
+                db=$(wal_db_of "${NIX_STORE_DIR:?}")
+                if [ -e "${db}-wal" ]; then
+                    echo "guix repl: error: failed to open database: unable to open database file" >&2
+                    exit 2
+                fi
+            fi
             if [ -e "$S/restarted" ]; then echo DAEMON_PID=200; else echo DAEMON_PID=100; fi
             echo SESSIONS=0 ;;
     esac
@@ -153,14 +203,33 @@ esac
 SH
 chmod +x "$stubs/guix" "$stubs/herd"
 
+cat > "$stubs/guix-daemon" <<'SH'
+#!/usr/bin/env bash
+# stand-in guix-daemon: sets a write-ahead-log database back when REPAIR_WAL
+# is set (as a daemon with that feature does at start), then listens on --listen=
+sock= db=${GUIX_DATABASE_DIRECTORY:?}/db.sqlite
+for a in "$@"; do case "$a" in --listen=*) sock=${a#--listen=} ;; esac; done
+[ -n "$sock" ] || exit 2
+rm -f "$sock"
+if [ -n "${REPAIR_WAL:-}" ] && [ "${BREAK:-}" != wal-no-setback ] && [ -f "$db-wal" ]; then
+    printf '\001\001' | dd of="$db" bs=1 seek=18 conv=notrunc status=none
+    rm -f "$db-wal" "$db-shm"
+fi
+exec socat "UNIX-LISTEN:$sock" /dev/null
+SH
+chmod +x "$stubs/guix-daemon"
+
 # run_part PART DEFECT: the part's output in $out, its status in $rc
 run_part() {
-    local part="$1" defect="$2" S="$tmp/$1-${2:-healthy}"
+    local part="$1" defect="$2"
+    local S="$tmp/$part-${2:-healthy}-${STUB_REPAIR_WAL:-norepair}"
     mkdir -p "$S/store" "$S/valid" "$S/base"
     : > "$S/base/publish.pub"
     : > "$S/base/client.scm"
-    out="$(STUB="$S" BREAK="$defect" GATE_SYSTEM_BIN="$stubs" GATE_BASE="$S/base" \
+    out="$(STUB="$S" BREAK="$defect" REPAIR_WAL="${STUB_REPAIR_WAL:-}" \
+        GATE_SYSTEM_BIN="$stubs" GATE_BASE="$S/base" \
         HOLD_BUILDER="$REPO_ROOT/$FIXTURES/hold-builder.sh" \
+        PATH="$stubs:$PATH" \
         GATE_NONCE=n1 SUBST_URL=http://10.0.2.2:1 ITEM_NAME=served ITEM_HEX=00 \
         ITEM_PATH="$S/store/served" ITEM_TEXT=from-server PACKAGE=hello \
         bash -c 'mkdir -p "$STUB/base/work-n1"
@@ -219,6 +288,16 @@ fails restart corrupt 'reports damage after the restart'
 fails restart lock-left 'a lock file is left'
 fails restart rebuild-fails 'does not build after the restart'
 
+# REPAIR_WAL is exported to the stand-in guix-daemon: 1 for a daemon which sets
+# a write-ahead-log database back at start, empty for one which does not.
+passes slots
+fails slots turns-not-taken 'did not take turns for build slots'
+fails slots limit-stays-raised 'did not build one at a time after another'
+STUB_REPAIR_WAL=1 passes wal
+fails wal wal-no-setback 'at daemon start the database still has'
+STUB_REPAIR_WAL=1 fails wal wal-lose-item 'the item committed in the log is not valid'
+
+
 # --- the host half ----------------------------------------------------
 root="$tmp/root"
 mkdir -p "$root/scripts" "$root/$FIXTURES"
@@ -248,11 +327,33 @@ cat > "$tmp/guix" <<'SH'
 exit 1
 SH
 chmod +x "$tmp/guix"
+# Fake `guix` for substitutes tests: answers `guix publish` by listening on the
+# --port given (via a bash TCP listener subshell is not a listener; use socat).
+if command -v socat > /dev/null 2>&1; then
+    cat > "$tmp/guix-pub" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = publish ]; then
+    for a in "$@"; do case "$a" in --port=*) port=${a#--port=} ;; esac; done
+    echo "port=$port" >> "$PUBLOG"
+    exec socat TCP4-LISTEN:"$port",bind=127.0.0.1,reuseaddr,fork PIPE
+elif [ "${1:-}" = repl ]; then
+    shift 4
+    case "${1:-}" in
+        keygen) mkdir -p "$2"; : > "$2/publish.sec"; : > "$2/publish.pub"; exit 0 ;;
+        item) echo "ITEM_PATH='/gnu/store/mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm-$2'"; echo "ITEM_HEX='00'"; exit 0 ;;
+    esac
+fi
+exit 1
+SH
+    chmod +x "$tmp/guix-pub"
+fi
 host_run() {
-    : > "$tmp/boots"
-    rm -f "$tmp/boots.dead"
-    out="$(BOOTS="$tmp/boots" PART_FAILS="$1" GUIX="$tmp/guix" \
-        HASKELL_USE_PARTS="$2" GUIX_SSH_PORT=2299 HASKELL_USE_PUBLISH_PORT=8299 \
+    local tag="${3:-main}" sshport=2299
+    [ -n "${3:-}" ] && sshport=""
+    : > "$tmp/boots.$tag"
+    rm -f "$tmp/boots.$tag.dead"
+    out="$(BOOTS="$tmp/boots.$tag" PART_FAILS="$1" GUIX="${GUIX_FOR_HOST_RUN:-$tmp/guix}" \
+        PUBLOG="${PUBLOG:-}" HASKELL_USE_PARTS="$2" GUIX_SSH_PORT="$sshport" HASKELL_USE_PUBLISH_PORT="${PUBPORT_FOR_HOST_RUN-8299}" \
         timeout 300 bash "$root/scripts/haskell_daemon_use_check.sh" 2>&1)"
     rc=$?
 }
@@ -270,10 +371,39 @@ if [ "$rc" = 1 ] && grep -qx 'GATE-RESULT FAIL' <<<"$out" &&
 else
     not_ok 'each part is reported on its own; a later one still runs' "$out"
 fi
-if [ "$(wc -l < "$tmp/boots")" = 2 ]; then
+if [ "$(wc -l < "$tmp/boots.main")" = 2 ]; then
     ok 'a guest that stops answering is booted again'
 else
     not_ok 'a guest that stops answering is booted again' "$out"
+fi
+
+if command -v socat > /dev/null 2>&1; then
+    # Hold fixed default 8237 occupied: the gate with HASKELL_USE_PUBLISH_PORT
+    # unset must pick another port and pass; two gates at once get different ports.
+    socat TCP4-LISTEN:8237,bind=127.0.0.1,reuseaddr,fork PIPE &
+    holder=$!
+    sleep 0.5
+    PUBLOG="$tmp/pub1.log"; : > "$PUBLOG"
+    GUIX_FOR_HOST_RUN="$tmp/guix-pub" PUBPORT_FOR_HOST_RUN="" host_run "" "substitutes" main
+    p1="$(sed -n 's/^port=//p' "$PUBLOG")"
+    ok_not_fixed=0
+    if [ "$rc" = 0 ] && [ -n "$p1" ] && [ "$p1" != 8237 ]; then ok_not_fixed=1; fi
+    [ "$ok_not_fixed" = 1 ] && ok 'publish port is chosen free when 8237 is taken' || not_ok 'publish port is chosen free when 8237 is taken' "$out"
+    kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+
+    # Two concurrent runs without HASKELL_USE_PUBLISH_PORT get two distinct ports.
+    ( PUBLOG="$tmp/puba.log" GUIX_FOR_HOST_RUN="$tmp/guix-pub" PUBPORT_FOR_HOST_RUN="" host_run "" "substitutes" a; echo "$rc" > "$tmp/rca" ) &
+    ca=$!
+    ( PUBLOG="$tmp/pubb.log" GUIX_FOR_HOST_RUN="$tmp/guix-pub" PUBPORT_FOR_HOST_RUN="" host_run "" "substitutes" b; echo "$rc" > "$tmp/rcb" ) &
+    cb=$!
+    wait "$ca" "$cb"
+    pa="$(sed -n 's/^port=//p' "$tmp/puba.log" 2>/dev/null)"
+    pb="$(sed -n 's/^port=//p' "$tmp/pubb.log" 2>/dev/null)"
+    if [ -f "$tmp/rca" ] && [ -f "$tmp/rcb" ] && [ "$(cat "$tmp/rca")" = 0 ] && [ "$(cat "$tmp/rcb")" = 0 ] && [ -n "$pa" ] && [ -n "$pb" ] && [ "$pa" != "$pb" ]; then
+        ok 'two gates at once choose two different publish ports'
+    else
+        not_ok 'two gates at once choose two different publish ports' "pa=$pa pb=$pb"
+    fi
 fi
 
 # The Scheme halves need the goonix Guix; without it they are not checked.
