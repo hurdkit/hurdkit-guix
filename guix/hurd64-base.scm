@@ -9,8 +9,43 @@
 ;;
 ;; The guests with another Hurd or GNU Mach load one of those two.
 
-(use-modules (gnu) (gnu system hurd) (gnu system locale))
-(use-package-modules ssh)
+(use-modules (gnu) (gnu system hurd) (gnu system locale)
+             (guix packages) (guix utils))
+(use-package-modules base bash compression linux ssh)
+
+;; The build shell can get into scripts at configure time.  Give the
+;; patch-shebangs phase a shell among the target inputs to replace it.
+;; Transform the packages as they enter the system, including the copy
+;; of OpenSSH installed by the service, without changing build tools.
+(define (with-target-shell pkg)
+  (package
+    (inherit pkg)
+    (inputs (modify-inputs (package-inputs pkg)
+              (prepend bash-minimal)))))
+
+(define %guest-grep (with-target-shell grep))
+
+;; zstdgrep also records the grep found on the build PATH.
+(define %guest-zstd
+  (package
+    (inherit (with-target-shell zstd))
+    (inputs (modify-inputs inputs (prepend %guest-grep)))
+    (arguments
+     (substitute-keyword-arguments (package-arguments zstd)
+       ((#:phases phases)
+        #~(modify-phases #$phases
+            (add-after 'patch-command-file-names 'use-target-grep
+              (lambda* (#:key inputs #:allow-other-keys)
+                (substitute* "programs/zstdgrep"
+                  (("/gnu/store/[^/]+/bin/grep")
+                   (search-input-file inputs "/bin/grep")))))))))))
+
+(define %guest-commands
+  (list (cons grep %guest-grep)
+        (cons zstd %guest-zstd)
+        (cons findutils (with-target-shell findutils))
+        (cons e2fsprogs (with-target-shell e2fsprogs))
+        (cons openssh-sans-x (with-target-shell openssh-sans-x))))
 
 ;; The guest's guix command and guix-daemon are goonix, like the host's
 ;; (see goonix.scm), not the upstream Guix package.
@@ -31,6 +66,7 @@
 
 (operating-system
   (inherit %hurd-default-operating-system)
+  (transformation (lambda (obj) (or (assq-ref %guest-commands obj) obj)))
   (host-name "hurdkit")
   (timezone "Etc/UTC")
 

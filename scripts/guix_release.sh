@@ -553,6 +553,8 @@ smoke_checks() {
     output="${output%%$'\n'*}"
     [[ "$output" == *goonix* ]] || { say "the guest's Guix is not goonix: $output"; return 1; }
     say "guest: $output"
+    "${vm[@]}" ssh root bash -s < "$REPO_ROOT/tests/hurd-base/profile-scripts.sh" ||
+        { say "profile script interpreter check failed"; return 1; }
     if [[ -n "$hurd" ]]; then
         # Every translator runs from the system's Hurd, and no other.
         output="$("${vm[@]}" ssh root ps -ef)" || { say "ps failed in the guest"; return 1; }
