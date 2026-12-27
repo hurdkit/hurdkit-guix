@@ -69,18 +69,25 @@ HostKeyAlgorithms rsa-sha2-512,rsa-sha2-256")
                     '("ssh_host_ecdsa_key" "ssh_host_ed25519_key"
                       "ssh_host_mldsa44_ed25519_key"))))))
 
-(operating-system
-  (inherit %base)
-  (services
-   (cons* (service openssh-service-type %sshd)
-          %rsa-host-key-service
-          (modify-services (operating-system-user-services %base)
-            (guix-service-type
-             config => (guix-configuration
-                        (inherit config)
-                        (authorized-keys
-                         (if (file-exists? %host-signing-key)
-                             (cons (local-file %host-signing-key
-                                               "host-signing-key.pub")
-                                   (guix-configuration-authorized-keys config))
-                             (guix-configuration-authorized-keys config)))))))))
+;; The flake loads this file for several guests before evaluating their
+;; services. Keep each guest's SSH configuration with its own profile:
+;; Guix removes duplicate packages by identity, and each load constructs
+;; a fresh OpenSSH variant.
+(let ((sshd %sshd)
+      (host-key-service %rsa-host-key-service)
+      (guest %base))
+  (operating-system
+    (inherit guest)
+    (services
+     (cons* (service openssh-service-type sshd)
+            host-key-service
+            (modify-services (operating-system-user-services guest)
+              (guix-service-type
+               config => (guix-configuration
+                          (inherit config)
+                          (authorized-keys
+                           (if (file-exists? %host-signing-key)
+                               (cons (local-file %host-signing-key
+                                                 "host-signing-key.pub")
+                                     (guix-configuration-authorized-keys config))
+                               (guix-configuration-authorized-keys config))))))))))
