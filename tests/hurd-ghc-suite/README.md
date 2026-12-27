@@ -76,9 +76,8 @@ skip <TAB> GROUP <TAB> TEST <TAB> WAY <TAB> WHY
 
 `skip` omits exactly that test in that way on the Hurd (through upstream's
 `omit_ways`, counted as skipped, never passed) and prints `SKIP-LISTED` with its
-reason; it never runs on the Linux half. For example `IOManager` in way `normal`
-is skipped on a guest whose Hurd lacks the `libpipe` `pipe_pair_select` fix,
-because it kills `pflocal` and every session with it.
+reason; it never runs on the Linux half. It is meant for a test that takes the
+guest down with it. No test is skipped now.
 
 `WHY` begins with `Linux too: ` or `open: `, or names a `hurdkit/...#N` request. Unlisted
 failures (`FAIL`), `HUNG`, `NO-VERDICT` and `INCOMPLETE` fail the gate (exit 1); exit 2 means

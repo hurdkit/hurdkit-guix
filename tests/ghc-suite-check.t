@@ -1154,7 +1154,7 @@ check 'compare.py: skip row omits IOManager(normal) only and never excuses IOMan
     grep -q "verdict=FAIL .*unlisted-failures=1" "$2" || { echo "summary wrong"; cat "$2"; exit 1; }
 ' _ "$sk_rc" "$tmp/skip-cmp.out"
 
-check 'known-failures.tsv carries skip for IOManager(normal) with the pipe-server reason and keeps IOManager(threaded1) listed' \
+check 'known-failures.tsv skips no test and lists IOManager in both ways' \
     "$PY" -B -I - "$FIX/known-failures.tsv" <<'PYEOF'
 import sys
 rows = []
@@ -1163,12 +1163,8 @@ for line in open(sys.argv[1], encoding='utf-8'):
     if not line or line.startswith('#'):
         continue
     rows.append(line.split('\t'))
-skips = [r for r in rows if r[0] == 'skip']
-assert len(skips) == 1, skips
-assert skips[0][1:4] == ['rts', 'IOManager', 'normal'], skips
-assert 'kills the server of the pipes on the pinned Hurd' in skips[0][4], skips
-assert not any(len(r) == 4 and r[0] == 'rts' and r[1] == 'IOManager' and r[2] == 'normal' for r in rows if r[0] != 'skip'), rows
-assert any(len(r) == 4 and r[0] == 'rts' and r[1] == 'IOManager' and r[2] == 'threaded1' for r in rows), rows
+assert not [r for r in rows if r[0] == 'skip'], rows
+assert sorted(r[2] for r in rows if r[:2] == ['rts', 'IOManager']) == ['normal', 'threaded1'], rows
 PYEOF
 
 check 'driver.py omits skip_ways only on the named test and ways' "$PY" -B -I - "$FIX/driver.py" <<'PYEOF'

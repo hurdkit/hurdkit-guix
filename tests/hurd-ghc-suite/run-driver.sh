@@ -247,9 +247,8 @@ export GHC_CAPS="${GHC_CAPS:-}"
 # mended.  GHC_ONLY=T17414 would then fail ("GHC_ONLY test did not run"),
 # which is honest for a test the gate deliberately does not run.
 export GHC_SUITE_EXCLUDE="T17414 ${GHC_EXCLUDE_EXTRA:-}"
-# Per-way `skip` rows of known-failures.tsv for this group (e.g. IOManager in way
-# normal kills pflocal on a guest whose Hurd lacks the pipe_pair_select fix).
-# Never applied to the Linux half, which runs IOManager(normal).
+# Per-way `skip` rows of known-failures.tsv for this group.  Never applied to the
+# Linux half.
 export GHC_SUITE_SKIP_WAYS=""
 if [ "$CROSS" = 1 ]; then
     kf="${GHC_KNOWN_FAILURES:-$HERE/known-failures.tsv}"
