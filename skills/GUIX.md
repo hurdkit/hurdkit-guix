@@ -267,7 +267,7 @@ package would still be built from goonix's glibc.
 
 `operating-system-on-hurdkit` takes `#:guest`: `'development` (default: pins plus upstream's fixes), `'released` (pins alone) or `'open-requests` (branch `open-requests` of our forks plus upstream's fixes).
 
-`guix/hurd64-open-requests.scm` is the Haskell daemon guest on these parts for two processors (`default_pset_cpus=2`).
+`guix/hurd64-open-requests.scm` is the Haskell daemon guest on these parts for up to four processors (`default_pset_cpus=4`).
 
 Build and boot it with:
 ```sh

@@ -44,6 +44,8 @@ transformation as four values.  An unknown GUEST is an error by `match'."
     ('released
      (values kernel hurd-hurdkit/hk-libc hurdkit-virtio identity))
     ('open-requests
+     ;; Lazy resolve-interface keeps base.scm from loading open-requests.scm
+     ;; (and pulling open forks into the module graph) for other guests.
      (let ((m (resolve-interface '(hurdkit packages open-requests))))
        (values (if (eq? kernel gnumach-hurdkit-smp)
                    (module-ref m 'gnumach-hurdkit-smp/open-requests)

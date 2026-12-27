@@ -1,8 +1,8 @@
 ;; The Haskell daemon guest (guix/hurd64-haskell-daemon-hurdkit.scm) with
 ;; every open request of ours: GNU Mach, Hurd, glibc and the virtio drivers
 ;; of branch open-requests (guix/modules/hurdkit/packages/open-requests.scm)
-;; plus upstream's fixes, for two processors, with default_pset_cpus=2 in the
-;; kernel arguments.
+;; plus upstream's fixes, for up to four processors, with default_pset_cpus=4 in
+;; the kernel arguments.
 ;;
 ;; Build it with -L guix/modules:
 ;;   GUIX_OS=$PWD/guix/hurd64-open-requests.scm GUIX_CPUS=2 \
@@ -23,5 +23,5 @@
    (inherit %open-requests-os)
    (kernel-arguments
     (append (operating-system-user-kernel-arguments %open-requests-os)
-            '("default_pset_cpus=2"))))
+            '("default_pset_cpus=4"))))
  #:guest 'open-requests)
