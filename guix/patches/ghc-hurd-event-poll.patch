@@ -2,7 +2,7 @@
 # Licensed BSD-3-Clause, like the library it changes.
 #
 # The I/O manager of the threaded runtime waits with poll where there is
-# neither epoll nor kqueue, as on the Hurd.  Two faults in that part, neither
+# neither epoll nor kqueue, as on the Hurd.  Three faults in that part, none
 # of them the Hurd's:
 #
 # - Of several descriptors which are ready at once it served the first and
@@ -16,9 +16,35 @@
 #   Now such a wait ends with the error for a bad descriptor, as closeFdWith
 #   ends it; epoll refuses such a number when the wait begins.
 #
+# - The callback of a wait is entered in the manager's table first, and then
+#   the change of events is put on a list for the next poll.  Taking that list
+#   can block, and then a thread which is being cancelled left between the
+#   two.  The table said from then on that the descriptor was asked for, so no
+#   later wait asked for it, and none was ever woken.  epoll and kqueue have
+#   no such place, for there the change is a system call.
+#
 --- a/libraries/ghc-internal/src/GHC/Internal/Event/Poll.hsc
 +++ b/libraries/ghc-internal/src/GHC/Internal/Event/Poll.hsc
-@@ -97,7 +97,7 @@
+@@ -33,6 +33,7 @@
+ import GHC.Internal.Base
+ import GHC.Internal.Conc.Sync (withMVar)
+ import GHC.Internal.Enum (maxBound)
++import GHC.Internal.IO (uninterruptibleMask_)
+ import GHC.Internal.Num (Num(..))
+ import GHC.Internal.Real (fromIntegral, div)
+ import GHC.Internal.Show (Show)
+@@ -56,7 +57,9 @@
+ 
+ modifyFd :: Poll -> Fd -> E.Event -> E.Event -> IO Bool
+ modifyFd p fd oevt nevt =
+-  withMVar (pollChanges p) $ \ary -> do
++  -- The caller has entered the change in its table already, so it must not be
++  -- lost.  The list is never held for long.
++  uninterruptibleMask_ $ withMVar (pollChanges p) $ \ary -> do
+     A.snoc ary $ PollFd fd (fromEvent nevt) (fromEvent oevt)
+     return True
+ 
+@@ -97,7 +100,7 @@
        if r /= 0
          then do f (pfdFd e) (toEvent r)
                  let i' = i + 1
@@ -27,7 +53,7 @@
          else return (i, True)
    return (fromIntegral n)
    where
-@@ -166,6 +166,7 @@
+@@ -166,6 +169,7 @@
   , pollOut   = POLLOUT
   , pollErr   = POLLERR
   , pollHup   = POLLHUP
@@ -35,7 +61,7 @@
   }
  
  fromEvent :: E.Event -> Event
-@@ -176,8 +177,9 @@
+@@ -176,8 +180,9 @@
              | otherwise         = 0
  
  toEvent :: Event -> E.Event

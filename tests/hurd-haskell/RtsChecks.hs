@@ -22,6 +22,7 @@
 --                   and beside one closed under its wait, a wait for a number
 --                   which is no descriptor is refused, and the program is not
 --                   busy afterwards (threaded runtime)
+--   fd-cancelled    descriptors still wake threads after many cancelled waits
 --   idle-gc         an idle program collects and runs finalizers
 --                   (threaded runtime, run with +RTS -I0.3)
 --   no-idle-gc      it does not with +RTS -I0, so idle-gc measures the
@@ -409,6 +410,47 @@ descriptorBeside = do
       act
       maybe False (either (const False) (const True)) <$> ended
 
+-- | Threads which wait for pipes are cancelled for two seconds, as fast as it
+-- goes.  Afterwards every pipe must still wake a thread, on each capability:
+-- each has an I/O manager of its own, and a wait which it has registered but
+-- does not ask for is never woken, nor are later ones for that descriptor.
+descriptorCancelled :: IO Verdict
+descriptorCancelled = do
+  pipes <- replicateM 8 createPipe
+  caps <- getNumCapabilities
+  stop <- newIORef False
+  cancelled <- newIORef (0 :: Int)
+  ends <- forM (zip [0 ..] pipes) $ \(i, (readEnd, _)) -> do
+    end <- newEmptyMVar
+    let cancelling = do
+          stopped <- readIORef stop
+          unless stopped $ do
+            waiter <- forkIO (threadWaitRead readEnd)
+            yield
+            killThread waiter
+            atomicModifyIORef' cancelled (\n -> (n + 1, ()))
+            cancelling
+    _ <- forkOn i (cancelling `finally` putMVar end ())
+    pure end
+  threadDelay 2000000
+  writeIORef stop True
+  mapM_ takeMVar ends
+  waits <- forM [(cap, readEnd) | cap <- [0 .. caps - 1], (readEnd, _) <- pipes] $
+    \(cap, readEnd) -> do
+      box <- newEmptyMVar
+      _ <- forkOn cap (threadWaitRead readEnd >> putMVar box ())
+      pure box
+  threadDelay 100000
+  forM_ pipes $ \(_, writeEnd) ->
+    with (1 :: Word8) $ \byte -> void (fdWriteBuf writeEnd byte 1)
+  _ <- timeout 5000000 (mapM_ readMVar waits)
+  asleep <- length . filter id <$> mapM isEmptyMVar waits
+  count <- readIORef cancelled
+  pure ( count > 0 && asleep == 0
+       , unwords [ "cancelled=" ++ show count
+                 , "waits-afterwards=" ++ show (length waits)
+                 , "not-woken=" ++ show asleep ] )
+
 -- | Whether a finalizer ran while the program only waited.
 ranWhileIdle :: IO Bool
 ranWhileIdle = do
@@ -517,6 +559,7 @@ checks =
   , ("fd-closed", descriptorClosed)
   , ("fd-states", descriptorStates)
   , ("fd-beside", descriptorBeside)
+  , ("fd-cancelled", descriptorCancelled)
   , ("idle-gc", idleGC True)
   , ("no-idle-gc", idleGC False)
   , ("idle-gc-short-tick", idleGC True)
