@@ -84,6 +84,16 @@ d_unrelated="$(drv 28 grep-3.11 '' "$d_foreign" "$d_prefix")"
 expect 'a package built with our cross toolchain is our own' own "$(release classify "$d_rebuilt")"
 expect 'a package built from such a package is our own' own "$(release classify "$d_indirect")"
 expect 'a package built from foreign ones only is foreign' foreign "$(release classify "$d_unrelated")"
+for command in grep zstd findutils e2fsprogs openssh-sans-x; do
+    stock="$(drv 40 "$command-1.0" '')"
+    guest="$(drv 41 "$command-hurdkit-1.0" '')"
+    expect "stock $command stays foreign" foreign "$(release classify "$stock")"
+    expect "the guest $command is our own" own "$(release classify "$guest")"
+done
+expect 'stock shepherd stays foreign' foreign \
+    "$(release classify "$(drv 42 shepherd-1.0.9 '' "$(drv 43 zstd-1.5.6 '')")")"
+expect 'shepherd built with the guest zstd is our own' own \
+    "$(release classify "$(drv 44 shepherd-1.0.9 '' "$(drv 45 zstd-hurdkit-1.5.6 '')")")"
 expect 'a source archive with patches applied is a source' source "$(release classify "$d_patched")"
 expect 'a download is a source' source "$(release classify "$d_download")"
 

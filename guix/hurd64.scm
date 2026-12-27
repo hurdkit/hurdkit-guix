@@ -29,7 +29,7 @@
 ;; extra-content field.
 (define %sshd
   (openssh-configuration
-   (openssh openssh-sans-x)
+   (openssh (guest-command openssh-sans-x))
    (use-pam? #f)
    (port-number 2222)
    ;; Keys only: no password login over the network.
@@ -54,7 +54,7 @@ HostKeyAlgorithms rsa-sha2-512,rsa-sha2-256")
           ;; activation; only the key is ours.
           (mkdir-p "/etc/ssh")
           (unless (file-exists? "/etc/ssh/ssh_host_rsa_key")
-            (invoke #$(file-append openssh-sans-x "/bin/ssh-keygen")
+            (invoke #$(file-append (guest-command openssh-sans-x) "/bin/ssh-keygen")
                     "-q" "-t" "rsa" "-b" "4096" "-N" ""
                     "-f" "/etc/ssh/ssh_host_rsa_key"))
           ;; The other types are not ours: a leftover of an older boot is

@@ -112,7 +112,7 @@ drv_outputs() {
 }
 
 # The packages that are expected to be built here: goonix (guix/goonix.scm)
-# and this repository's own packages (guix/modules), by the names of their
+# and this repository's own packages and guest commands, by the names of their
 # variables and of the packages, one name per line. Some packages of
 # guix/modules are not exported, such as the Rust standard library for
 # the Hurd.
@@ -120,7 +120,8 @@ own_packages() {
     echo goonix
     sed -n -e 's/^(define-public \([a-z0-9-]*\)\( .*\)\{0,1\}$/\1/p' \
         -e 's/^ *(name "\([a-z0-9-]*\)")*$/\1/p' \
-        "$REPO_ROOT"/guix/modules/hurdkit/packages/*.scm | grep -v '^%' | sort -u
+        "$REPO_ROOT"/guix/modules/hurdkit/packages/*.scm \
+        "$REPO_ROOT/guix/guest-commands.scm" | grep -v '^%' | sort -u
 }
 
 # built_from_own DRV: succeeds when DRV is built from a derivation of one of

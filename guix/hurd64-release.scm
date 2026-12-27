@@ -27,7 +27,7 @@
 ;; /root/.ssh/authorized_keys.
 (define %release-sshd
   (openssh-configuration
-   (openssh openssh-sans-x)
+   (openssh (guest-command openssh-sans-x))
    (use-pam? #f)
    (port-number 2222)
    (permit-root-login #t)
