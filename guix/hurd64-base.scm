@@ -12,6 +12,8 @@
 (use-modules (gnu) (gnu system hurd) (gnu system locale))
 (use-package-modules ssh)
 
+(define guest-command (load "guest-commands.scm"))
+
 ;; The guest's guix command and guix-daemon are goonix, like the host's
 ;; (see goonix.scm), not the upstream Guix package.
 (define %goonix
@@ -70,7 +72,7 @@
                 (supplementary-groups '("wheel")))
                %base-user-accounts))
 
-  (packages (cons openssh-sans-x %base-packages/hurd))
+  (packages (map guest-command (cons openssh-sans-x %base-packages/hurd)))
 
   (services
    (cons (simple-service 'hurdkit-rsa-archive-key activation-service-type
