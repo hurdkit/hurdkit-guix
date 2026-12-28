@@ -28,12 +28,6 @@ GUEST_BASE=/tmp/hs-gate
 status=0
 started=0
 guix_vm() { bash "$ROOT/scripts/guix_vm.sh" "$@"; }
-stop_guest() {
-    if ((started)); then
-        started=0
-        guix_vm stop || status=1
-    fi
-}
 trap stop_guest EXIT
 
 # Refuse a port that another guest uses before the image is built.

@@ -8,6 +8,19 @@ if grep -q '(operating-system-on-hurdkit' "$GUIX_OS"; then
     export GUIX_ROOT_DISK=virtio-blk GUIX_NIC=virtio
 fi
 
+# Record shutdown in the same verdict as the guest checks. An EXIT trap
+# may call this again after the explicit stop before reporting the verdict.
+stop_guest() {
+    local -n verdict=${1:-status}
+    if ((started)); then
+        started=0
+        if ! guix_vm stop; then
+            echo "FAIL: the guest did not shut down cleanly" >&2
+            verdict=1
+        fi
+    fi
+}
+
 # check_guest_devices: for such a guest, fail unless the booted guest really
 # runs on virtio.  The disk's driver says on the serial console which it is:
 # virtio-blk takes rumpdisk.static's place in the system's Hurd and runs under

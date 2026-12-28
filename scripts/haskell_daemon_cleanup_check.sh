@@ -19,12 +19,6 @@ started=0
 # GUIX_VM is for the host-side transport dry-run; the real command uses the
 # same scripts/guix_vm.sh as the shipped daemon gates.
 guix_vm() { bash "${GUIX_VM:-$ROOT/scripts/guix_vm.sh}" "$@"; }
-stop_guest() {
-    if ((started)); then
-        started=0
-        guix_vm stop || status=1
-    fi
-}
 trap stop_guest EXIT
 
 if ps -eo args | grep -E 'qemu-system.*hostfwd=[^ ]*:'"$GUIX_SSH_PORT"'-' | grep -v grep; then
