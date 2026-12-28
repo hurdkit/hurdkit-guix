@@ -95,16 +95,20 @@ if [ -n "$svc_cmd" ] && [ -x "$svc_cmd" ]; then
 else
     fail "service program is missing ($svc_cmd)"
 fi
-case "$svc_cmd" in
-    *goonix-with-haskell-daemon-direct*) pass "service program is the direct Haskell daemon package" ;;
-    *) fail "service program is not the direct Haskell daemon package ($svc_cmd)" ;;
-esac
-bin="$(readlink -f "$svc_cmd" 2>/dev/null || true)"
-echo "resolved: $bin"
-case "$bin" in
-    *goonix-hurd-haskell-daemon-*/bin/guix-daemon) pass "service program resolves to the Haskell daemon binary" ;;
-    *) fail "service program resolves to $bin" ;;
-esac
+source "$GATE_BASE/service.sh" || exit 1
+resolved=$(readlink -f "$svc_cmd")
+report_pid=$(field DAEMON_PID "$GATE/ask-wake.txt")
+cmdline=/dev/null
+if [[ $resolved == "$svc_cmd" && $report_pid =~ ^[0-9]+$ ]]; then
+    cmdline=/proc/$report_pid/cmdline
+fi
+if bin=$(daemon_binary "$svc_cmd" "$resolved" "$GATE_GOONIX" < "$cmdline") && [[ -x $bin ]]; then
+    pass "service runs the pinned Haskell daemon ($bin)"
+else
+    fail "cannot verify Haskell daemon $GATE_GOONIX for $svc_cmd (pid $report_pid)"
+    echo "GATE-RESULT FAIL"
+    exit 1
+fi
 version_line="$(timeout 60 "$bin" --version 2>&1 | head -n 1)"
 echo "daemon --version: $version_line"
 case "$version_line" in
