@@ -43,7 +43,7 @@ tar -C "$POSTMORTEM_FIXTURES" -cf - guest-postmortem.sh |
 
 nonce="$(date +%s)-$$"
 echo "# daemon cleanup gate and post-mortem, nonce $nonce, GUIX_CPUS=$GUIX_CPUS"
-output="$(guix_vm ssh root env GATE_BASE="$GUEST_BASE" GATE_NONCE="$nonce" \
+output="$(GUIX_SSH_TIMEOUT=${HASKELL_GATE_SSH_TIMEOUT:-$((GUEST_TIMEOUT + 60))} guix_vm ssh root env GATE_BASE="$GUEST_BASE" GATE_NONCE="$nonce" \
     GATE_EXPECT_CPUS="$GUIX_CPUS" timeout "$GUEST_TIMEOUT" \
     bash "$GUEST_BASE/guest-postmortem.sh" 2>&1)"
 rc=$?

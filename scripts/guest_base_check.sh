@@ -27,9 +27,9 @@ guix_vm start || exit 1
 started=1
 check_guest_devices || exit 1
 
-guix_vm ssh root 'timeout --kill-after=5 600 sh -s' < "$ROOT/tests/hurd-base/guest-check.sh" || status=1
+GUIX_SSH_TIMEOUT=${BASE_CHECK_SSH_TIMEOUT:-660} guix_vm ssh root 'timeout --kill-after=5 600 sh -s' < "$ROOT/tests/hurd-base/guest-check.sh" || status=1
 guix_vm ssh root 'cat > /tmp/kill-broadcast.scm' < "$ROOT/tests/hurd-base/kill-broadcast.scm" || status=1
-guix_vm ssh root 'timeout --kill-after=5 300 /run/current-system/profile/bin/guile --no-auto-compile -s /tmp/kill-broadcast.scm' || status=1
+GUIX_SSH_TIMEOUT=${BASE_CHECK_SSH_TIMEOUT:-660} guix_vm ssh root 'timeout --kill-after=5 300 /run/current-system/profile/bin/guile --no-auto-compile -s /tmp/kill-broadcast.scm' || status=1
 
 # 'reboot' and 'halt', typed into a shell, stop the services and finish, also
 # with a process which ignores SIGTERM and with a translator of the root file

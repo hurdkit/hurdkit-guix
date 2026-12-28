@@ -85,7 +85,7 @@ guix_vm() { bash "$ROOT/scripts/guix_vm.sh" "$@"; }
 # guest that stops answering must not hang the gate
 guest() {
     local limit="$1"; shift
-    timeout --kill-after=30 "$limit" bash "$ROOT/scripts/guix_vm.sh" ssh root "$@"
+    GUIX_SSH_TIMEOUT="$limit" bash "$ROOT/scripts/guix_vm.sh" ssh root "$@"
 }
 host_scm() {
     GUILE_AUTO_COMPILE=0 "$GUIX" repl -q -- "$FIXTURES/host.scm" "$@"
@@ -173,8 +173,10 @@ boot() {
 }
 # boot again when the guest no longer answers
 ensure_guest() {
-    if ((started)) && guest 120 true < /dev/null > /dev/null 2>&1; then
+    if ((started)) && guest "${GUIX_LOGIN_TIMEOUT:-30}" true < /dev/null > /dev/null; then
         return 0
+    elif [[ $? == 124 ]]; then
+        return 1
     fi
     echo "# the guest does not answer: booting it again"
     stop_guest
@@ -228,7 +230,7 @@ run_package() {
     fi
     # shellcheck disable=SC2046
     if ! "$GUIX" archive --export $(cat "$work/closure") |
-        guest 7200 "guix archive --import" > "$work/import.log" 2>&1; then
+        guest "${HASKELL_IMPORT_SSH_TIMEOUT:-7200}" "guix archive --import" > "$work/import.log" 2>&1; then
         tail -n 20 "$work/import.log"
         echo "FAIL: could not deliver the inputs of $PACKAGE to the guest"
         return 1

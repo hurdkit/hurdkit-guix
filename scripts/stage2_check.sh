@@ -88,7 +88,7 @@ guix_vm image || exit 1
 guix_vm start || exit 1
 started=1
 echo "# guest"
-guix_vm ssh root env FRAMES="$FRAMES" timeout "$TEST_TIMEOUT" \
+GUIX_SSH_TIMEOUT=${STAGE2_SSH_TIMEOUT:-$((TEST_TIMEOUT + 60))} guix_vm ssh root env FRAMES="$FRAMES" timeout "$TEST_TIMEOUT" \
     stage2_guest.sh "$GUEST_RESULTS"
 rc=$?
 # Fetch what there is, also after a failure, then halt the guest.

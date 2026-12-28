@@ -97,7 +97,7 @@ run_launcher_probe() {
     local user="$1" label="$2"; shift 2
     local output rc
     echo "# $user $label: $*"
-    output="$(guix_vm ssh "$user" timeout --kill-after=5 300 "$@" 2>&1)"
+    output="$(GUIX_SSH_TIMEOUT=${HASKELL_PROBE_SSH_TIMEOUT:-360} guix_vm ssh "$user" timeout --kill-after=5 300 "$@" 2>&1)"
     rc=$?
     printf '%s\n' "$output"
     if probe_passed "$rc" "$output"; then
@@ -116,7 +116,7 @@ plain_probe() {
     local user="$1" n="$2" mode="$3"
     local output rc label="probe -N$n without launcher"
     echo "# $user $label: $PROBE +RTS -N$n"
-    output="$(guix_vm ssh "$user" timeout --kill-after=5 300 \
+    output="$(GUIX_SSH_TIMEOUT=${HASKELL_PROBE_SSH_TIMEOUT:-360} guix_vm ssh "$user" timeout --kill-after=5 300 \
         env "PROBE_EXPECT_CAPS=$n" "$PROBE" +RTS "-N$n" -RTS 2>&1)"
     rc=$?
     printf '%s\n' "$output"
@@ -140,7 +140,7 @@ plain_probe() {
 }
 
 echo "# limits without the launcher (printed, not a verdict)"
-guix_vm ssh root "$LIMITS_CHECK" 2>&1 || true
+guix_vm ssh root "$LIMITS_CHECK" 2>&1 || { if [[ $? == 124 ]]; then status=1; fi; }
 
 echo "# limits under the launcher"
 if ! guix_vm ssh root "$LAUNCHER" "$LAUNCHER_LIMIT" "$LIMITS_CHECK" 2>&1; then

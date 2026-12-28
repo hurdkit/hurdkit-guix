@@ -62,6 +62,12 @@ QEMU_IMG="${QEMU_IMG:-qemu-img}"
 # minutes; raise the timeout then.
 GUIX_BOOT_TIMEOUT="${GUIX_BOOT_TIMEOUT:-180}"
 GUIX_BOOT_ATTEMPTS="${GUIX_BOOT_ATTEMPTS:-3}"
+# Seconds on the host, including authentication and the remote command.
+# Set GUIX_SSH_TIMEOUT per invocation for long builds and test suites.
+GUIX_LOGIN_TIMEOUT=${GUIX_LOGIN_TIMEOUT:-30}
+GUIX_SSH_TIMEOUT=${GUIX_SSH_TIMEOUT:-120}
+GUIX_STOP_SSH_TIMEOUT=${GUIX_STOP_SSH_TIMEOUT:-15}
+GUIX_HALT_TIMEOUT=${GUIX_HALT_TIMEOUT:-60}
 GUIX_IMAGE_BASENAME="${GUIX_IMAGE_BASENAME:-hurd64}"
 BASE_IMG="$GUIX_DIR/$GUIX_IMAGE_BASENAME.base.qcow2"
 # A symlink into /gnu/store. It is a garbage collector root: as long as it
@@ -157,17 +163,25 @@ ssh_login_options() {
 # Run COMMAND in the guest as USER, or a login shell without COMMAND.
 # -b is batch mode: ssh never asks for anything and fails instead.
 guest_ssh() {
-    local -a batch=()
+    local -a batch=() control=()
     if [[ "${1:-}" == "-b" ]]; then
         batch=(-o BatchMode=yes)
         shift
     fi
     local user="$1"; shift
     ssh_login_options "$user" || exit 1
-    ssh "${SSH_LOGIN_OPTIONS[@]}" \
+    local rc=0 limit=$GUIX_SSH_TIMEOUT
+    [[ $limit =~ ^[1-9][0-9]*$ ]] || die "invalid SSH timeout: $limit"
+    if [[ -t 0 ]]; then control+=(--foreground); fi
+    timeout "${control[@]}" --kill-after=2 "$limit" ssh "${SSH_LOGIN_OPTIONS[@]}" \
         -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
         -o LogLevel=ERROR -o ConnectTimeout=10 "${batch[@]}" \
-        -p "$GUIX_SSH_PORT" "$user@$SSH_HOST" "$@"
+        -p "$GUIX_SSH_PORT" "$user@$SSH_HOST" "$@" || rc=$?
+    if ((rc == 124 || rc == 137)); then
+        printf 'guix_vm: SSH timed out after %ss: %s %s\n' "$limit" "$user" "${*:-login shell}" >&2
+        return 124
+    fi
+    return "$rc"
 }
 
 # Wait up to TIMEOUT seconds until root can log in. The forwarded port
@@ -177,8 +191,10 @@ wait_for_ssh() {
     local timeout="$1" deadline
     deadline=$(( SECONDS + timeout ))
     while (( SECONDS < deadline )); do
-        if guest_ssh -b root true 2>/dev/null; then
+        if GUIX_SSH_TIMEOUT=$GUIX_LOGIN_TIMEOUT guest_ssh -b root true; then
             return 0
+        elif [[ $? == 124 ]]; then
+            return 124
         fi
         [[ -n "$(qemu_pid)" ]] || die "QEMU exited while the guest was booting; see $SERIAL_LOG"
         sleep 3
@@ -424,6 +440,9 @@ cmd_start() {
         if wait_for_ssh "$GUIX_BOOT_TIMEOUT"; then
             echo "guix_vm: the guest answers on SSH port $GUIX_SSH_PORT"
             return 0
+        elif [[ $? == 124 ]]; then
+            kill_qemu "$(qemu_pid)"
+            return 124
         fi
         echo "guix_vm: no SSH after ${GUIX_BOOT_TIMEOUT}s; last lines of $SERIAL_LOG:" >&2
         tail -n 5 "$SERIAL_LOG" >&2 || true
@@ -446,7 +465,7 @@ cmd_status() {
         echo "stopped"
         return 1
     fi
-    if guest_ssh -b root true 2>/dev/null; then
+    if GUIX_SSH_TIMEOUT=$GUIX_LOGIN_TIMEOUT guest_ssh -b root true; then
         echo "running (pid $pid), SSH answers on port $GUIX_SSH_PORT"
     else
         echo "running (pid $pid), SSH does not answer"
@@ -461,20 +480,21 @@ cmd_ssh() {
 }
 
 cmd_stop() {
-    local pid i clean=0
+    local pid i clean=0 stop_rc=0
+    [[ $GUIX_STOP_SSH_TIMEOUT =~ ^[1-9][0-9]*$ ]] || die "invalid stop SSH timeout"
+    [[ $GUIX_HALT_TIMEOUT =~ ^[1-9][0-9]*$ ]] || die "invalid halt timeout"
     if [[ "$GUIX_GUEST_KIND" == linux ]]; then
-        guest_ssh -b root sync >/dev/null 2>&1 || true
         # Let the guest unmount its filesystems and request ACPI power-off.
         # QMP quit is not a graceful shutdown and must not be used first.
         # Guix's /sbin/halt is Shepherd's halt, not util-linux's halt -p.
-        ssh_login_options root || true
-        timeout --signal=TERM --kill-after=2s 15s \
-            ssh "${SSH_LOGIN_OPTIONS[@]}" -o StrictHostKeyChecking=no \
-            -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
-            -o ConnectTimeout=10 -o BatchMode=yes \
-            -p "$GUIX_SSH_PORT" "root@$SSH_HOST" \
-            'sync; herd power-off root' >/dev/null 2>&1 || true
-        for (( i = 0; i < 60; i++ )); do
+        # Power-off can drop the connection. Preserve a timeout from
+        # either command even if the guest subsequently powers off.
+        local request
+        for request in sync 'sync; herd power-off root'; do
+            GUIX_SSH_TIMEOUT=$GUIX_STOP_SSH_TIMEOUT guest_ssh -b root "$request" >/dev/null && continue
+            if [[ $? == 124 ]]; then stop_rc=124; fi
+        done
+        for (( i = 0; i < GUIX_HALT_TIMEOUT; i++ )); do
             [[ -z "$(qemu_pid)" ]] && break
             sleep 1
         done
@@ -482,7 +502,7 @@ cmd_stop() {
         if [[ -z "$pid" ]]; then
             echo "guix_vm: Linux guest shut down cleanly"
             rm -f "$RUN_IMG"
-            return 0
+            return "$stop_rc"
         fi
         echo "guix_vm: Linux guest did not power off; stopping QEMU" >&2
         kill_qemu "$pid"
@@ -511,24 +531,27 @@ cmd_stop() {
     # stopped the guest. It is a control channel, not the shutdown gate:
     # it runs in the background, bounded, while the serial log is watched.
     ssh_login_options root || true
-    timeout --signal=TERM --kill-after=2s 15s \
+    timeout --signal=TERM --kill-after=2s "$GUIX_STOP_SSH_TIMEOUT" \
         ssh "${SSH_LOGIN_OPTIONS[@]}" -o StrictHostKeyChecking=no \
         -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
         -o ConnectTimeout=10 -o BatchMode=yes \
         -p "$GUIX_SSH_PORT" "root@$SSH_HOST" halt >/dev/null 2>&1 &
     halt_pid=$!
-    for (( i = 0; i < 60; i++ )); do
+    for (( i = 0; i < GUIX_HALT_TIMEOUT; i++ )); do
         kill -0 "$pid" 2>/dev/null || break
         grep -a -q "$done_line" "$SERIAL_LOG" 2>/dev/null && break
         sleep 1
     done
     kill "$halt_pid" 2>/dev/null || true
-    wait "$halt_pid" 2>/dev/null || true
+    wait "$halt_pid" 2>/dev/null || stop_rc=$?
+    if ((stop_rc == 124 || stop_rc == 137)); then
+        echo "guix_vm: SSH timed out after ${GUIX_STOP_SSH_TIMEOUT}s: root halt" >&2
+    fi
     if grep -a -q "$done_line" "$SERIAL_LOG" 2>/dev/null || ! kill -0 "$pid" 2>/dev/null; then
         clean=1
         echo "guix_vm: the guest has shut down"
     else
-        echo "guix_vm: the guest did not shut down within 60 s; stopping QEMU anyway" >&2
+        echo "guix_vm: the guest did not shut down within $GUIX_HALT_TIMEOUT s; stopping QEMU anyway" >&2
         echo "guix_vm: run make guix-repair before the next persistent boot" >&2
     fi
     kill_qemu "$pid"
@@ -537,7 +560,7 @@ cmd_stop() {
     fi
     rm -f "$RUN_IMG"
     echo "guix_vm: stopped"
-    (( clean ))
+    (( clean && stop_rc != 124 && stop_rc != 137 ))
 }
 
 cmd_qmp() {

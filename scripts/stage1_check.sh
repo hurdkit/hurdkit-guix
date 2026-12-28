@@ -31,7 +31,7 @@ started=1
 run_tap() {
     local output rc
     echo "# $*"
-    output="$(guix_vm ssh root timeout "$TEST_TIMEOUT" "$@" 2>&1)"
+    output="$(GUIX_SSH_TIMEOUT=${STAGE1_SSH_TIMEOUT:-$((TEST_TIMEOUT + 60))} guix_vm ssh root timeout "$TEST_TIMEOUT" "$@" 2>&1)"
     rc=$?
     printf '%s\n' "$output"
     if (( rc != 0 )) || ! grep -q '^1\.\.[1-9]' <<<"$output" ||

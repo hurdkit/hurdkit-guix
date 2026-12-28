@@ -83,7 +83,7 @@ SSHOPTS=(-F /dev/null -o IdentitiesOnly=yes -o IdentityAgent=none
          -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=10)
 
 guest_root() {
-    timeout --kill-after=15 90 bash "$VM_SCRIPT" ssh root "$@"
+    GUIX_SSH_TIMEOUT=${GHC_SUITE_SSH_TIMEOUT:-90} bash "$VM_SCRIPT" ssh root "$@"
 }
 clean_guest_runs() {
     [ "$MODE" = hurd ] || return 0

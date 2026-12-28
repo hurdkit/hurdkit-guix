@@ -53,7 +53,7 @@ tar -C "$FIXTURES" -cf - client.scm guest-gate.sh |
 
 nonce="$(date +%s)-$$"
 echo "# guest gate, nonce $nonce, GUIX_CPUS=$GUIX_CPUS"
-output="$(guix_vm ssh root env GATE_BASE="$GUEST_BASE" GATE_NONCE="$nonce" \
+output="$(GUIX_SSH_TIMEOUT=${HASKELL_GATE_SSH_TIMEOUT:-$((GUEST_TIMEOUT + 60))} guix_vm ssh root env GATE_BASE="$GUEST_BASE" GATE_NONCE="$nonce" \
     GATE_EXPECT_CPUS="$GUIX_CPUS" timeout "$GUEST_TIMEOUT" bash "$GUEST_BASE/guest-gate.sh" 2>&1)"
 rc=$?
 printf '%s\n' "$output"

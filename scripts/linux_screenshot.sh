@@ -39,10 +39,11 @@ ssh_args=(
     -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
     -o LogLevel=ERROR -o ConnectTimeout=10 -o BatchMode=yes
 )
-ssh -i "$SSH_KEY_DIR/peon_rsa" "${ssh_args[@]}" \
-    -p "$GUIX_SSH_PORT" "peon@$SSH_HOST" bash -s < "$guest_script"
+timeout -k 2 "${GUIX_SCREENSHOT_TIMEOUT:-120}" ssh -i "$SSH_KEY_DIR/peon_rsa" "${ssh_args[@]}" \
+    -p "$GUIX_SSH_PORT" "peon@$SSH_HOST" bash -s < "$guest_script" ||
+    { echo "screenshot: SSH command peon bash -s failed or timed out" >&2; exit 1; }
 rm -f "$output"
-scp -q -i "$SSH_KEY_DIR/peon_rsa" "${ssh_args[@]}" \
+timeout -k 2 "${GUIX_SCREENSHOT_TIMEOUT:-120}" scp -q -i "$SSH_KEY_DIR/peon_rsa" "${ssh_args[@]}" \
     -P "$GUIX_SSH_PORT" "peon@$SSH_HOST:$guest_png" "$GUIX_DIR/screen.png"
 # ImageMagick 7 is magick; ImageMagick 6, the one goonix has, is convert.
 if command -v magick >/dev/null 2>&1; then convert=magick; else convert=convert; fi
