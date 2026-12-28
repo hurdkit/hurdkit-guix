@@ -26,7 +26,7 @@
              (guix packages)
              (guix utils))
 
-(define %goonix-commit "8d7484f8e32898f95f8d085da0e501987c4f10b9")
+(define %goonix-commit "ac1e82b0a3d6b2287baa498b97d9ba850507f385")
 (define %goonix-url "https://github.com/hurdkit/goonix.git")
 
 ;; The same version string as the goonix package of the Nix flake, so that
@@ -47,7 +47,7 @@
             (file-name (git-file-name "goonix" %goonix-commit))
             (sha256
              (base32
-              "1chgr01l2qjykgkzq987nf5gd24c2amf59llnjn0xvpfpghirb4p"))))
+              "1w14343zasx5gdbii9dbklzscy7m9inzyml8wwscq49c4w5iymqn"))))
   (arguments
    (substitute-keyword-arguments (package-arguments guix)
      ;; Guix itself builds serially for bit-reproducible .go files; for a
