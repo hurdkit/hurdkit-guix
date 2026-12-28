@@ -24,13 +24,13 @@
 (define %gnumach-open-requests-hash
   "1fl3r7yd1a3m4b9qrm8y76gsdjbsj9v8rsvc65w6vs47lf1m7198")
 
-(define %hurd-open-requests-commit "aef8f98a715e9008f8ae747039b819cfbd5ec4d7")
+(define %hurd-open-requests-commit "a34ae12f9a1f98d783706c461021b9892d3fdd8e")
 (define %hurd-open-requests-hash
-  "02cpn4izcwzllrv846vm72k5ikrqikdx4kcikha311jwhcmb5jaf")
+  "13bhyymnrza0bdckxzpd8cj17snkls7phzp05ajx1n1b4vw85s8f")
 
-(define %glibc-open-requests-commit "eb9c354ac122a634d6dd06da9be6f1a86bbf09c9")
+(define %glibc-open-requests-commit "e84ab3c8dc04efe5843d4534ab74f4c71940df2e")
 (define %glibc-open-requests-hash
-  "08v4cm7hf6vl8qgs3m6ky3zknx2mnmld2y4s7l1drm82b3idq86f")
+  "14dkd60wdq8h9dy4m5z04qr3myjwnf599i67nx1pr7cb71b518dr")
 
 (define %virtio-open-requests-commit "841fbf891fae7ff0f4c60b5fe6fa3e6c683e36e6")
 (define %virtio-open-requests-hash
