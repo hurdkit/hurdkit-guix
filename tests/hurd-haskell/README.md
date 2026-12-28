@@ -177,7 +177,8 @@ are built alone.
 which GHC's testsuite and the checks above do not reach: a change of the
 number of capabilities under load, sparks, the collector's settings and the
 non-moving collector, asynchronous exceptions, STM under contention, deadlock
-detection, `forkProcess`, a C program which starts and stops the runtime,
+detection, `forkProcess` (also while the parent's threads hold locks of the C
+library), a C program which starts and stops the runtime,
 the eventlog, heap profiles and statistics, and `+RTS -qa`.  Every result is
 exact; time limits only guard, and a check which runs into one says
 `FAIL STUCK` and how far it got.  Every check can also be run with its
