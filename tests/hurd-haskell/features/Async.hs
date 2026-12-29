@@ -245,6 +245,7 @@ maskCheck ctx = do
     takeMVar ready
     th <- forkOn 2 (throwTo t (Token r))
     awaitStatus th BlockedOnException
+    settled 1
     writeIORef go True
     result <- takeMVar got :: IO (Either Token ())
     same "masked thread" (Left (Token r)) result
@@ -275,6 +276,7 @@ uninterruptibleCheck ctx = do
     awaitStatus t BlockedOnMVar
     th <- forkOn 2 (throwTo t (Token r))
     awaitStatus th BlockedOnException
+    settled 1
     awaitStatus t BlockedOnMVar
     putMVar box r
     result <- takeMVar got :: IO (Either Token ())
