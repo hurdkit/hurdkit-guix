@@ -3,7 +3,7 @@
 # guest against its running guix-daemon service (the Haskell daemon of
 # guix/hurd64-haskell-direct.scm), one part per call:
 #
-#   guest-gate.sh substitutes | package | gc | restart | slots | wal
+#   guest-gate.sh substitutes | package | packages | gc | restart | slots | wal
 #
 # Environment: GATE_BASE (directory holding client.scm; /tmp/hs-use),
 # GATE_NONCE (unique per run and part; names the gate derivations so that no
@@ -19,7 +19,7 @@
 # "PART-RESULT <part> FAIL".  Exit status 0 only if every check passed.
 set -u
 
-PART="${1:?usage: guest-gate.sh substitutes|package|gc|restart|slots|wal}"
+PART="${1:?usage: guest-gate.sh substitutes|package|packages|gc|restart|slots|wal}"
 GATE_BASE="${GATE_BASE:-/tmp/hs-use}"
 NONCE="${GATE_NONCE:?GATE_NONCE not set}"
 CLIENT="$GATE_BASE/client.scm"
@@ -226,6 +226,62 @@ part_substitutes() {
     else
         fail "the downloaded item is not valid with the server's content"
     fi
+}
+
+part_packages() {
+    local -x LC_ALL=C
+    local targets="$GATE_BASE/targets" name drv out stage pid after
+    local -a names=() mode=() opts=(--no-grafts --no-substitutes --no-offload
+                                     --keep-going --max-jobs=4 --cores=1)
+    while read -r name drv out; do names+=("$name"); done < "$targets"
+    if (( ${#names[@]} != BATCH_COUNT || BATCH_COUNT < 2 )); then
+        fail "incomplete package list"
+        return
+    fi
+    pid=$(field DAEMON_PID "$GATE/ready.txt")
+    [[ $pid =~ ^[1-9][0-9]*$ ]] || { fail "missing daemon PID"; return; }
+    if ! guix_cmd 240 build "${opts[@]}" --dry-run "${names[@]}" > "$GATE/dry.log" 2>&1; then
+        cat "$GATE/dry.log"
+        fail "cannot plan package builds"
+        return
+    fi
+    cat "$GATE/dry.log"
+    sed -n 's|^ *\(/[^ ]*\.drv\)$|\1|p' "$GATE/dry.log" > "$GATE/planned"
+    while read -r name drv out; do
+        if [[ -e $out || -L $out ]] || ! grep -Fxq "$drv" "$GATE/planned"; then
+            fail "$name is not a fresh source build"
+            return
+        fi
+    done < "$targets"
+    while read -r drv; do
+        [[ $drv == *-module-import*.drv ]] && continue
+        if ! awk -v d="$drv" '$2 == d { found=1 } END { exit !found }' "$targets"; then
+            fail "unexpected build input $drv"
+            return
+        fi
+    done < "$GATE/planned"
+
+    for stage in build check; do
+        if [[ $stage == check ]]; then mode=(--check); fi
+        if ! guix_cmd 2400 build "${opts[@]}" "${mode[@]}" "${names[@]}" \
+                > "$GATE/$stage.out" 2> "$GATE/$stage.log"; then
+            tail -60 "$GATE/$stage.log"
+            fail "package batch failed during $stage"
+            return
+        fi
+        while read -r name drv out; do
+            # A zero exit or the old output alone cannot prove a rebuild.
+            if ! grep -Fq "successfully built $drv" "$GATE/$stage.log" ||
+               ! grep -Fxq "$out" "$GATE/$stage.out" ||
+               ! guix_cmd 30 gc --derivers "$out" | grep -Fxq "$drv"; then
+                fail "$stage did not confirm $name ($drv)"
+                return
+            fi
+            pass "$stage $name $out"
+        done < "$targets"
+    done
+    after=$(guix_cmd 60 repl -q -- "$CLIENT" ask) || { fail "daemon stopped answering"; return; }
+    grep -Fxq "DAEMON_PID=$pid" <<<"$after" || fail "daemon PID changed during package builds"
 }
 
 part_package() {
@@ -740,7 +796,7 @@ load_tdrv() {
 }
 
 case "$PART" in
-    substitutes|package|gc|restart|slots|wal) ;;
+    substitutes|package|packages|gc|restart|slots|wal) ;;
     *) echo "unknown part: $PART" >&2; exit 2 ;;
 esac
 echo "# --- part $PART ($(uname -m), nonce $NONCE) ---"

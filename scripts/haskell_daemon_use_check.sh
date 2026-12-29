@@ -7,6 +7,7 @@
 #                and downloads it, without building, once it is
 #   package      "guix build" of a real package from source in the guest,
 #                its inputs delivered beforehand
+#   packages    build several packages together and check their outputs
 #   gc           a full "guix gc" with one rooted and one unrooted item,
 #                "guix gc --verify=contents", then another build
 #   restart      "herd restart guix-daemon" with an idle client and a
@@ -23,10 +24,10 @@
 # Every part is run and reported on its own: a failed part does not stop
 # the others, and the guest is booted again when a part leaves it
 # unreachable.  HASKELL_USE_PARTS selects parts.  No part needs the
-# internet in the guest; "package" needs this host to have the inputs, or
+# internet in the guest; both package parts need this host to have the inputs, or
 # a substitute server that has them.
 #
-# Run in nix develop.  "package" also needs this host's archive signing key
+# Run in nix develop.  Both package parts also need this host's archive signing key
 # (GUIX_HOST_SIGNING_KEY, default /etc/guix/signing-key.pub; "make
 # guix-authorize-host" creates one) to be the key the host daemon signs
 # exports with, and the guest image to trust it (guix/hurd64.scm does when
@@ -69,10 +70,10 @@ export GUIX_IMAGE_OPTS="${GUIX_IMAGE_OPTS:---image-size=8G}"
 GUIX="${GUIX:-guix}"
 PARTS="${HASKELL_USE_PARTS:-substitutes package gc restart slots wal}"
 PACKAGE="${HASKELL_USE_PACKAGE:-hello}"
+PACKAGES=(hello sed grep diffutils findutils m4 which time ed)
 PUBLISH_PORT="${HASKELL_USE_PUBLISH_PORT:-}"
 FIXTURES="$ROOT/tests/hurd-haskell-daemon-use"
-GUEST_BASE=/tmp/hs-use
-declare -A LIMIT=([substitutes]=1800 [package]=7200 [gc]=7200 [restart]=3600
+declare -A LIMIT=([substitutes]=1800 [package]=7200 [packages]=4200 [gc]=7200 [restart]=3600
                   [slots]=1800 [wal]=1800)
 declare -A RESULT=()
 status=0
@@ -146,21 +147,22 @@ serve_item() {
 }
 
 # the inputs of the package part: fetched on this side, sizes printed
-PACKAGE_DRV="" CLOSURE_BYTES=""
+declare -A input_bytes
 collect_inputs() {
-    local rc
+    local part=$1 name=$2 rc log="$work/$1.log.inputs"
+    shift 2
     timeout 3600 env GUILE_AUTO_COMPILE=0 "$GUIX" repl -q -- "$FIXTURES/host.scm" \
-        inputs "$PACKAGE" "$work/closure" > "$work/inputs.log" 2>&1
+        inputs "$name" "$work/$part.closure" "$@" > "$log" 2>&1
     rc=$?
-    cat "$work/inputs.log"
-    PACKAGE_DRV="$(sed -n 's/^PACKAGE_DRV=//p' "$work/inputs.log")"
-    CLOSURE_BYTES="$(sed -n 's/^CLOSURE_PATHS=[0-9]* CLOSURE_BYTES=//p' "$work/inputs.log")"
-    [ "$rc" = 0 ] && [ -s "$work/closure" ] && [ -n "$CLOSURE_BYTES" ]
+    cat "$log"
+    [[ $rc == 0 && -s $work/$part.closure ]] || return 1
+    input_bytes[$part]="$(sed -n 's/^CLOSURE_PATHS=[0-9]* CLOSURE_BYTES=//p' "$log")"
+    [[ -n ${input_bytes[$part]} ]]
 }
 
 ship() {
     tar -C "$FIXTURES" -cf - client.scm guest-gate.sh hold-builder.sh |
-        guest 300 "rm -rf $GUEST_BASE && mkdir -p $GUEST_BASE && tar -C $GUEST_BASE -xf -" ||
+        guest 300 "mkdir $GUEST_BASE && tar -C $GUEST_BASE -xf -" ||
         return 1
     if [ -f "$work/key/publish.pub" ]; then
         guest 120 "cat > $GUEST_BASE/publish.pub" < "$work/key/publish.pub" || return 1
@@ -210,16 +212,17 @@ run_substitutes() {
 }
 
 run_package() {
-    local free
+    local part=$1 free CLOSURE_BYTES="${input_bytes[$1]:-}" label=$PACKAGE
+    if [[ $part == packages ]]; then label="${PACKAGES[*]}"; fi
     if [ -z "$CLOSURE_BYTES" ]; then
-        echo "FAIL: this host could not get the inputs of $PACKAGE (see above)"
+        echo "FAIL: this host could not get the inputs of $label (see above)"
         return 1
     fi
     free="$(guest 120 df -P -k /gnu/store < /dev/null | awk 'NR==2 {print $4}')"
-    echo "# inputs of $PACKAGE: $CLOSURE_BYTES bytes; free in the guest store: ${free:-unknown} KiB"
+    echo "# inputs of $label: $CLOSURE_BYTES bytes; free in the guest store: ${free:-unknown} KiB"
     # the build itself needs room too
     if [ -z "$free" ] || (( free * 1024 < CLOSURE_BYTES + CLOSURE_BYTES / 4 + 524288000 )); then
-        echo "FAIL: the inputs of $PACKAGE do not fit in the guest"
+        echo "FAIL: the inputs of $label do not fit in the guest"
         return 1
     fi
     # the archive is signed with this host's key
@@ -229,14 +232,20 @@ run_package() {
         return 1
     fi
     # shellcheck disable=SC2046
-    if ! "$GUIX" archive --export $(cat "$work/closure") |
+    if ! "$GUIX" archive --export $(cat "$work/$part.closure") |
         guest "${HASKELL_IMPORT_SSH_TIMEOUT:-7200}" "guix archive --import" > "$work/import.log" 2>&1; then
         tail -n 20 "$work/import.log"
-        echo "FAIL: could not deliver the inputs of $PACKAGE to the guest"
+        echo "FAIL: could not deliver the inputs of $label to the guest"
         return 1
     fi
     tail -n 3 "$work/import.log"
-    guest_part package "$1" PACKAGE="$PACKAGE" HOST_DRV="$PACKAGE_DRV"
+    if [[ $part == packages ]]; then
+        sed -n 's/^TARGET //p' "$work/$part.log.inputs" |
+            guest 60 "cat > $GUEST_BASE/targets" || return 1
+        guest_part packages "$2" BATCH_COUNT="${#PACKAGES[@]}"
+    else
+        guest_part package "$2" PACKAGE="$PACKAGE" HOST_DRV="$(sed -n 's/^PACKAGE_DRV=//p' "$work/$part.log.inputs")"
+    fi
 }
 
 # Refuse a port that another guest uses before the image is built.
@@ -246,11 +255,13 @@ if ps -eo args | grep -E 'qemu-system.*hostfwd=[^ ]*:'"$GUIX_SSH_PORT"'-' | grep
 fi
 
 nonce="$(date +%s)-$$"
+GUEST_BASE=/tmp/hs-use-$nonce
 echo "# parts: $PARTS; nonce $nonce; GUIX_CPUS=$GUIX_CPUS GUIX_MEMORY=$GUIX_MEMORY $GUIX_IMAGE_OPTS"
 for part in $PARTS; do
     case "$part" in
         substitutes) serve_item "$nonce" || echo "# the substitute server could not be set up" ;;
-        package) collect_inputs || echo "# the inputs of $PACKAGE could not be collected" ;;
+        package) collect_inputs package "$PACKAGE" || echo "# the inputs of $PACKAGE could not be collected" ;;
+        packages) collect_inputs packages "${PACKAGES[@]}" || echo "# could not collect batch inputs" ;;
         gc|restart|slots|wal) ;;
         *) echo "haskell-daemon-use-check: unknown part $part" >&2; exit 2 ;;
     esac
@@ -260,15 +271,21 @@ guix_vm image || exit 1
 boot || { echo "FAIL: could not boot the guest and copy the gate into it"; exit 1; }
 
 total_started=$SECONDS
+package_run=0
 for part in $PARTS; do
     echo "# ===== part $part ====="
     part_started=$SECONDS
+    # Both source tests can request hello. Never reuse a previous output.
+    if [[ $part == package || $part == packages ]]; then
+        if ((package_run)); then stop_guest; fi
+        package_run=1
+    fi
     if ! ensure_guest; then
         echo "FAIL: no guest for part $part"
         RESULT[$part]=FAIL
     elif case "$part" in
             substitutes) run_substitutes "$nonce-s" ;;
-            package) run_package "$nonce-p" ;;
+            package|packages) run_package "$part" "$nonce-$part" ;;
             *) guest_part "$part" "$nonce-$part" ;;
         esac; then
         RESULT[$part]=PASS

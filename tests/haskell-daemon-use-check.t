@@ -161,6 +161,31 @@ if [ "$1" = repl ]; then
     exit 0
 fi
 drv=$S/store/aaaa-hello-2.12.drv
+if [[ -f $S/base/targets ]]; then
+    if [[ $1 == gc && $2 == --derivers ]]; then
+        awk -v out="$3" '$3 == out {print $2}' "$S/base/targets"
+        exit
+    fi
+    [[ $* == *--max-jobs=4* && $* == *--no-substitutes* && $* == *"hello sed" ]] || exit 1
+    if [[ $* == *--dry-run* ]]; then
+        awk '{print "  " $2}' "$S/base/targets"
+        if [[ $BREAK == extra-input ]]; then echo "  $S/store/toolchain.drv"; fi
+        exit 0
+    fi
+    if [[ -e $S/built ]]; then
+        [[ $* == *--check* && $BREAK != mismatch ]] || exit 1
+    else
+        [[ $* != *--check* ]] || exit 1
+        : > "$S/built"
+    fi
+    while read -r name path out; do
+        echo "$out"
+        if [[ $BREAK == cached && $name == sed && $* == *--check* ]]; then continue; fi
+        echo "successfully built $path" >&2
+    done < "$S/base/targets"
+    if [[ $BREAK == pid-change ]]; then : > "$S/restarted"; fi
+    exit 0
+fi
 case "$*" in
     "archive "*) : > "$S/authorized" ;;
     "build "*--dry-run*)
@@ -226,7 +251,12 @@ run_part() {
     mkdir -p "$S/store" "$S/valid" "$S/base"
     : > "$S/base/publish.pub"
     : > "$S/base/client.scm"
-    out="$(STUB="$S" BREAK="$defect" REPAIR_WAL="${STUB_REPAIR_WAL:-}" \
+    if [[ $part == packages ]]; then
+        for name in hello sed; do
+            echo "$name $S/store/$name.drv $S/store/$name"
+        done > "$S/base/targets"
+    fi
+    out="$(STUB="$S" BATCH_COUNT=2 BREAK="$defect" REPAIR_WAL="${STUB_REPAIR_WAL:-}" \
         GATE_SYSTEM_BIN="$stubs" GATE_BASE="$S/base" \
         HOLD_BUILDER="$REPO_ROOT/$FIXTURES/hold-builder.sh" \
         PATH="$stubs:$PATH" \
@@ -259,6 +289,11 @@ passes substitutes
 fails substitutes unauthorized-accepted 'the build succeeded although'
 fails substitutes built-anyway 'the item was built, not downloaded'
 passes package
+passes packages
+fails packages extra-input 'unexpected build input'
+fails packages mismatch 'batch failed during check'
+fails packages cached 'check did not confirm sed'
+fails packages pid-change 'daemon PID changed'
 fails package toolchain-missing 'would build more than the package itself'
 fails package wrong-program 'did not print its greeting'
 passes gc
