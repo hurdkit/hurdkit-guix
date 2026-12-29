@@ -25,6 +25,7 @@ module Rc
   , spin
   , added
   , awaitStatus
+  , settled
   , runSelf
   , forget
   ) where
@@ -161,6 +162,16 @@ awaitStatus thread reason = do
     ThreadFinished -> failed ("a thread finished which should be " ++ show reason)
     ThreadDied -> failed ("a thread died which should be " ++ show reason)
     _ -> threadDelay 1000 >> awaitStatus thread reason
+
+-- | Wait until a capability has taken in everything that was sent to it so
+-- far.  It does that before it runs another thread.  A thread that throws to
+-- another capability is 'BlockedOnException' as soon as it has sent the
+-- exception.
+settled :: Int -> IO ()
+settled cap = do
+  passed <- newEmptyMVar
+  _ <- forkOn cap (putMVar passed ())
+  takeMVar passed
 
 -- | Run this program again with these arguments and runtime options; it has
 -- to exit 0.
