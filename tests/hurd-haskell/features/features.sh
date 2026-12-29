@@ -82,20 +82,42 @@ build() {
 }
 
 # run_one LIMIT PROGRAM CHECK ARGUMENT OPTIONS: the output of one run; a run
-# without a verdict line gets a FAIL one.
+# without a verdict line gets a FAIL one. Return nonzero for a missing
+# or inconsistent verdict so it cannot count as detecting a mutant.
 run_one() {
-    local limit=$1 program=$2 check=$3 argument=$4 options=$5 out rc=0
+    local limit=$1 program=$2 check=$3 argument=$4 options=$5 out verdict rc=0
     local -a command=("./$program" "$check")
     [ -z "$argument" ] || command+=("$argument")
     # shellcheck disable=SC2206
     [ -z "$options" ] || command+=(+RTS $options -RTS)
     out=$(timeout --kill-after=5 "$limit" "${command[@]}" 2>&1) || rc=$?
     printf '%s\n' "$out"
-    if ! printf '%s\n' "$out" | grep -qE "^RTS threaded $check (PASS|FAIL|SKIP) " ; then
+    verdict=$(grep -E "^RTS threaded $check (PASS|FAIL|SKIP) " <<<"$out")
+    if [ -z "$verdict" ]; then
         echo "RTS threaded $check FAIL no verdict, exit=$rc: ${command[*]}"
-    elif [ "$rc" != 0 ] && ! printf '%s\n' "$out" | grep -q "^RTS threaded $check FAIL "; then
+        return 2
+    elif [[ $verdict = *$'\n'* ]]; then
+        echo "RTS threaded $check FAIL more than one verdict: ${command[*]}"
+        return 2
+    elif [[ $verdict = "RTS threaded $check FAIL "* ]]; then
+        [ "$rc" = 1 ] || return 2
+    elif [ "$rc" != 0 ]; then
         echo "RTS threaded $check FAIL exit=$rc after its verdict: ${command[*]}"
+        return 2
     fi
+}
+
+validate_selection() {
+    local name known
+    local -a chosen
+    [ -n "${RC_ONLY:-}" ] || return 0
+    known=$(table | cut -d'|' -f2)
+    read -ra chosen <<<"${RC_ONLY//$'\n'/ }"
+    [ "${#chosen[@]}" -gt 0 ] || die 'no checks selected'
+    for name in "${chosen[@]}"; do
+        grep -Fxq -- "$name" <<<"$known" || die "unknown check $name"
+    done
+    RC_ONLY="${chosen[*]}"
 }
 
 selected() {
@@ -109,6 +131,8 @@ run() {
     local program check options broken_arg broken_options i said pass fail skip start limit
     local scale=${RC_GUARD_SCALE:-1}
     local -a summary=()
+    [[ $repeat =~ ^[1-9][0-9]*$ ]] || die 'RC_REPEAT must be a positive integer'
+    validate_selection
     cd "$out" || die "cannot enter $out"
     while IFS='|' read -r program check options broken_arg broken_options <&3; do
         selected "$check" || continue
@@ -117,7 +141,7 @@ run() {
         limit=$((240 * scale))
         [ "$check" != resize-busy ] || limit=$((90 * scale))
         for ((i = 0; i < repeat; i++)); do
-            said=$(run_one "$limit" "$program" "$check" '' "${options//@/$caps}")
+            said=$(run_one "$limit" "$program" "$check" '' "${options//@/$caps}") || status=1
             printf '%s\n' "$said"
             if printf '%s\n' "$said" | grep -q "^RTS threaded $check FAIL "; then
                 fail=$((fail + 1))
@@ -140,11 +164,14 @@ run() {
 mutants() {
     local out=$1 caps=${RC_CAPS:-4} status=0
     local program check options broken_arg broken_options said
+    validate_selection
     cd "$out" || die "cannot enter $out"
     while IFS='|' read -r program check options broken_arg broken_options <&3; do
         selected "$check" || continue
-        said=$(run_one $((240 * ${RC_GUARD_SCALE:-1})) "$program" "$check" "$broken_arg" "${broken_options//@/$caps}")
-        if printf '%s\n' "$said" | grep -q "^RTS threaded $check FAIL "; then
+        if ! said=$(run_one $((240 * ${RC_GUARD_SCALE:-1})) "$program" "$check" "$broken_arg" "${broken_options//@/$caps}"); then
+            status=1
+            echo "MUTANT $check NOT NOTICED: $said"
+        elif printf '%s\n' "$said" | grep -q "^RTS threaded $check FAIL "; then
             echo "MUTANT $check noticed: $(printf '%s\n' "$said" | grep -m1 "^RTS threaded $check FAIL " | cut -c1-220)"
         elif printf '%s\n' "$said" | grep -q "^RTS threaded $check SKIP "; then
             echo "MUTANT $check not applicable here"
