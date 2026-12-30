@@ -182,7 +182,42 @@ the eventlog, heap profiles and statistics, and `+RTS -qa`.  Every result is
 exact; time limits only guard, and a check which runs into one says
 `FAIL STUCK` and how far it got.  Every check can also be run with its
 property broken, in the program or by a runtime option, and then has to say
-`FAIL`.
+`FAIL`. The broken variant must give one failure verdict and exit with
+status one. A crash, a time limit or a missing executable fails the run.
+
+Use `features/features.sh list` for the individual names. For instance,
+to check that replacing a watched descriptor wakes the old readers with
+an error and that a fresh wait sees the replacement, run
+
+```sh
+RC_CAPS=2 RC_ONLY='fd-reuse' ./features/features.sh run OUTDIR
+RC_CAPS=2 RC_ONLY='fd-reuse' ./features/features.sh mutants OUTDIR
+```
+
+The checks exercise these paths together with their callers.
+
+* `Manager` and `Ports` cover readiness, cancellation, close, descriptor
+  reuse and updated deadlines. `Ports` and `Files` also exercise buffered
+  pipes, record and handle locks across processes, directory streams,
+  relative opens, a pseudoterminal, a named semaphore and shared memory.
+* `Bound`, `Children` and `Session` check native thread state, exception and
+  signal masks, delivery to children, concurrent waits, exec and process
+  groups. A child acknowledges its group and handler before an interrupt.
+* `Regions` and `Arena` exercise GC accounting, live references, finalizers,
+  compact regions, mapped pages, callbacks and allocation limits. The
+  thread enumeration check holds its workers at a gate during collection.
+* `Enumerate`, `Embed` and `Objects` use the C runtime interfaces to pause
+  execution, inspect roots, attach threads and check runtime hooks. They
+  also exercise loading a shared object and accumulating coverage counts.
+* `Options` and `Census` check argument processing, collector settings,
+  eventlog flushes, requested heap samples and profiling eras. Building
+  `Census` requires the compiler's profiling libraries.
+
+Run in a fresh writable output directory. Keep `rc-loaded.so` beside the
+programs. Use an isolated environment for the named IPC checks. They use
+exclusive creation and unlink their names immediately after opening them.
+Scratch files and reports stay in the output directory with `run` and
+`mutants`.
 
 `resize-busy` changes the number of capabilities while a thread on each only
 allocates.  GHC 9.10.2 as released hangs in it: `setNumCapabilities` stops the
