@@ -14,11 +14,11 @@
 # number of runs of each check (default 1), RC_ONLY a list of checks,
 # RC_GUARD_SCALE a factor for the time limits (default 1).
 set -uo pipefail
-here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 
 die() { echo "features: $*" >&2; exit 2; }
 
-programs='Resize Sparks Gc Async Stm Deadlock Fork Eventlog Reports Affinity'
+programs='Resize Sparks Gc Async Stm Deadlock Fork Eventlog Reports Affinity Manager Bound Children Files Regions Enumerate Options Ports Session Arena Census Objects'
 
 # PROGRAM|CHECK|runtime options|broken: argument|broken: runtime options
 # @ stands for the number of capabilities.
@@ -49,6 +49,45 @@ Deadlock|blocked-stm|-N@|mutant|-N@
 Deadlock|blocked-bound|-N@|mutant|-N@
 Deadlock|blocked-finalizer|-N@|mutant|-N@
 Fork|fork-process|-N@|mutant|-N@
+Manager|write-stm|-N@|mutant|-N@
+Manager|close-stm|-N@|mutant|-N@
+Manager|close-callback|-N@|mutant|-N@
+Manager|timer-update|-N@|mutant|-N@
+Bound|bound-slots|-N@|mutant|-N@
+Bound|fork-unmask|-N@|mutant|-N@
+Children|child-group|-N@|mutant|-N@
+Children|signal-info|-N@|mutant|-N@
+Files|fd-relative|-N@|mutant|-N@
+Files|handle-lock|-N@|mutant|-N@
+Files|pty-mode|-N@|mutant|-N@
+Files|named-sem|-N@|mutant|-N@
+Files|shared-fd|-N@|mutant|-N@
+Regions|compact-copy|-N@|mutant|-N@
+Regions|weak-once|-N@|mutant|-N@
+Regions|pinned-gc|-N@ -T|mutant|-N@ -T
+Regions|cpu-accounting|-N@ -T|mutant|-N@ -T
+Enumerate|pause-roots|-N@|mutant|-N@
+Enumerate|attached-threads|-N@|mutant|-N@
+Enumerate|loaded-code|-N@|mutant|-N@
+Options|startup-options|-N@|mutant|-N@
+Options|gc-options|-N@ -G3 -Z -F3 -Fd2 -qg1 -qb2 --disable-delayed-os-memory-return -AL2m -O1m -H32m -m4 -M256m -Mgrace=1m -Iw1||-N@ -G2 -Z -F3 -Fd2 -qg1 -qb2 --disable-delayed-os-memory-return -AL2m -O1m -H32m -m4 -M256m -Mgrace=1m -Iw1
+Options|flush-events|-N@|mutant|-N@
+Options|manual-census|-N@|mutant|-N@
+Objects|rts-loader|-N@ --write-tix-file=no|mutant|-N@ --write-tix-file=no
+Objects|coverage-file|-N@ --write-tix-file=no|mutant|-N@ --write-tix-file=no
+Census|profile-era|-N@|mutant|-N@
+Embed|embed-hooks|-N@ -l|mutant|-N@ -l
+Arena|mapped-file|-N@|mutant|-N@
+Arena|many-workers|-N@|mutant|-N@
+Arena|stable-callback|-N@|mutant|-N@
+Arena|allocation-off|-N@|mutant|-N@
+Session|signal-mask|-N@|mutant|-N@
+Session|exec-session|-N@|mutant|-N@
+Session|child-term|-N@|mutant|-N@
+Ports|fd-reuse|-N@|mutant|-N@
+Ports|pipe-buffer|-N@|mutant|-N@
+Ports|record-lock|-N@|mutant|-N@
+Ports|dir-stream|-N@|mutant|-N@
 init-check|c-callers||mutant|
 init-check|init-twice||mutant|
 init-check|reinit||mutant|
@@ -61,15 +100,26 @@ TABLE
 }
 
 build() {
-    local ghc=$1 out=$2 p extra
+    local ghc=$1 out=$2 p extra cc
     mkdir -p "$out" || die "cannot create $out"
-    out=$(CDPATH= cd -- "$out" && pwd)
+    out=$(CDPATH='' cd -- "$out" && pwd)
     cp "$here"/*.hs "$here"/*.c "$here/features.sh" "$out/" || die 'cannot copy sources'
     cd "$out" || die "cannot enter $out"
     local flags=(-threaded -O2 -fno-omit-yields -rtsopts)
+    cc=$("$ghc" --info | sed -n 's/.*("C compiler command","\([^"]*\)").*/\1/p')
+    "$cc" -shared -fPIC -o rc-loaded.so loaded.c || die 'cannot build the test library'
+    "$ghc" -threaded -O2 -no-hs-main -outputdir o-Embed -o Embed embed.c -optl-pthread \
+        || die 'cannot build the embedding check'
     for p in $programs; do
         extra=()
-        case $p in Async|Affinity) extra=(features.c) ;; esac
+        case $p in
+            Async|Affinity) extra=(features.c) ;;
+            Bound) extra=(bound.c) ;;
+            Arena) extra=(arena.c) ;;
+            Census) extra=(-prof -fprof-auto) ;;
+            Objects) extra=(-fhpc -hpcdir "o-$p") ;;
+            Enumerate) extra=(enumerate.c) ;;
+        esac
         "$ghc" "${flags[@]}" -outputdir "o-$p" -o "$p" "$p.hs" \
             ${extra[@]+"${extra[@]}"} -optl-pthread > "build-$p.log" 2>&1 \
             || { cat "build-$p.log" >&2; die "$p does not build"; }
