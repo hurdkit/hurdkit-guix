@@ -2,12 +2,14 @@
 ;;; forks, for operating-system-on-hurdkit with #:guest 'open-requests.
 (define-module (hurdkit packages open-requests)
   #:use-module (gnu packages cross-base)
+  #:use-module (guix gexp)
   #:use-module (guix git-download)
   #:use-module (guix packages)
   #:use-module (hurdkit packages hurd)
   #:use-module (hurdkit packages libc)
   #:use-module (hurdkit packages upstream-fixes)
   #:use-module (hurdkit packages virtio)
+  #:use-module (hurdkit utils)
   #:use-module (srfi srfi-1)
   #:export (gnumach-hurdkit-smp/open-requests
             hurd-hurdkit/open-requests
@@ -20,21 +22,21 @@
 ;;; together: unpack `git archive COMMIT` into an empty directory and run
 ;;; `guix hash -S nar -x DIR`.  Upstream's fixes come from (hurdkit packages
 ;;; upstream-fixes); one whose commit is already in a pin is left out there.
-(define %gnumach-open-requests-commit "9bc91a5f84b3b8a90b68c83c90eaeb2d0ee80fdd")
+(define %gnumach-open-requests-commit "48024995aa46bdec6621081f3fcbfb9e69fa83f1")
 (define %gnumach-open-requests-hash
-  "1d4b7wfvl3dc72vb9p4x7qyvmbb6cdbryzc0klrmfkzz4lcqqykw")
+  "11mrjqb8jf834lyj8mw0l56xpxy7gczcb3zjhiy8xy816piamfah")
 
-(define %hurd-open-requests-commit "977cf97ebfa88dedc83619e22644918f5cc4bb89")
+(define %hurd-open-requests-commit "2f164e0ec9e820e519fae50f12237eebbe6ffefb")
 (define %hurd-open-requests-hash
-  "00c51fryncqngbhk782abhc5368s8ba8hyhr6jdck00vbz65n8cr")
+  "05da4cnz4nhi8f2608prcgsis0wlsm4zx1ci3w7chnkirask3zmz")
 
-(define %glibc-open-requests-commit "fa0de063646ff144f6fac5b5a904eca1b20b5fac")
+(define %glibc-open-requests-commit "7509a71417af7e2c637fc513d71360fc7135b0d4")
 (define %glibc-open-requests-hash
-  "1mh98b66a4h3vw203rmc7m34d5wcpkjx8z2lbj4gyy4k5r9smqkx")
+  "04ya858kkip934b49y4xzv82fgryyna9c14g21r6p8ki35r3hjgw")
 
-(define %virtio-open-requests-commit "841fbf891fae7ff0f4c60b5fe6fa3e6c683e36e6")
+(define %virtio-open-requests-commit "67f2765d4b3771b0994e297a1ba07b75da71554b")
 (define %virtio-open-requests-hash
-  "0m78swrlfka3l55ad8v6varlf07js2l494k0bwyizj4c68kj70gr")
+  "0q7xp173jfshq6gyp6b1sfxxq9nzdmfs4ada4ynk7mqn33fs9mpv")
 
 (define %fork-url-base "https://github.com/77787777778777/")
 
@@ -86,6 +88,11 @@
                         #:libc glibc-hurdkit-cross/open-requests))
     (name "gcc-hurdkit-cross")))
 
+;; What the Hurd of the branch calls and the toolchain's pinned Mach headers do
+;; not declare yet: only the GNU Mach of the branch has these.
+(define %newer-rpc-patches
+  '("hurd-default-pager-room.patch"))
+
 ;; Built on the toolchain's pinned Hurd and Mach headers, so the three patches
 ;; of hurd-hurdkit for goonix's older Mach headers stay left out.
 (define-public hurd-hurdkit/open-requests
@@ -107,6 +114,8 @@
            (append
             (remove %older-headers-patch?
                     (origin-patches (package-source hurd-hurdkit)))
+            (map (lambda (name) (local-file (hurdkit-patch name)))
+                 %newer-rpc-patches)
             (hurd-upstream-fixes-patches))))))
      gcc-hurdkit-cross/open-requests
      glibc-hurdkit-cross/open-requests
