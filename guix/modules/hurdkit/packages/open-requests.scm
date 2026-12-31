@@ -26,9 +26,9 @@
 (define %gnumach-open-requests-hash
   "11mrjqb8jf834lyj8mw0l56xpxy7gczcb3zjhiy8xy816piamfah")
 
-(define %hurd-open-requests-commit "2f164e0ec9e820e519fae50f12237eebbe6ffefb")
+(define %hurd-open-requests-commit "7d9e9cbd0521386c8fb4371e6a238b4186bb0b27")
 (define %hurd-open-requests-hash
-  "05da4cnz4nhi8f2608prcgsis0wlsm4zx1ci3w7chnkirask3zmz")
+  "0a3rif8x2yjmjsa8riq5hy7mpvlmf8jlg50i8hc07a9bcgvnql5i")
 
 (define %glibc-open-requests-commit "7509a71417af7e2c637fc513d71360fc7135b0d4")
 (define %glibc-open-requests-hash
