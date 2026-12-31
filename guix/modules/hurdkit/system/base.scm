@@ -7,6 +7,7 @@
   #:use-module (hurdkit packages upstream-fixes)
   #:use-module (hurdkit packages virtio)
   #:use-module (hurdkit system)
+  #:use-module (hurdkit system ptys)
   #:use-module (hurdkit system virtio-blk)
   #:use-module (hurdkit system virtio-net)
   #:use-module (ice-9 match)
@@ -73,9 +74,10 @@ and GUIX_NIC=virtio."
     (lambda (kernel hurd virtio with-fixes)
       (hurd-virtio-blk-root-operating-system
        (hurd-virtio-net-operating-system
-        (operating-system-on-hurdkit-libc
-         (operating-system-with-hurd os hurd #:kernel kernel)
-         with-fixes)
+        (hurd-more-ptys-operating-system
+         (operating-system-on-hurdkit-libc
+          (operating-system-with-hurd os hurd #:kernel kernel)
+          with-fixes))
         #:hurd hurd
         #:virtio virtio)
        #:virtio virtio))))
