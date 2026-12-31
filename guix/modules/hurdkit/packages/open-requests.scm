@@ -46,10 +46,17 @@
             "hurd-task-max-priority.patch"
             "hurd-vm-page-read-if-present.patch")))
 
+;; The packages below have the names of the pinned ones, and which version is
+;; the higher one depends on the commits' digits.  Hide them, so that a name,
+;; as in "guix build hurdkit-virtio", always means the pinned package.
+(define (hidden-properties p)
+  (alist-cons 'hidden? #t (package-properties p)))
+
 (define-public gnumach-hurdkit-smp/open-requests
   (let ((ver (git-version "1.8" "2" %gnumach-open-requests-commit)))
     (package
       (inherit gnumach-hurdkit-smp)
+      (properties (hidden-properties gnumach-hurdkit-smp))
       (version ver)
       (source
        (origin
@@ -68,6 +75,7 @@
 (define-public glibc-hurdkit-cross/open-requests
   (package
     (inherit glibc-hurdkit-cross)
+    (properties (hidden-properties glibc-hurdkit-cross))
     (source
      (origin
        (inherit (package-source glibc-hurdkit-cross))
@@ -101,6 +109,7 @@
      (package
        (inherit hurd-hurdkit)
        (name "hurd-hurdkit-hk-libc")
+       (properties (hidden-properties hurd-hurdkit))
        (version ver)
        (source
         (origin
@@ -126,6 +135,7 @@
     (hurdkit-built-with
      (package
        (inherit hurdkit-virtio)
+       (properties (hidden-properties hurdkit-virtio))
        (version ver)
        (source
         (origin
