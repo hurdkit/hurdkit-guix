@@ -1,0 +1,32 @@
+From 3c8d50abebb2d39d21d05710c649645785202371 Mon Sep 17 00:00:00 2001
+From: Samuel Thibault <samuel.thibault@ens-lyon.org>
+Date: Wed, 2 Sep 2026 01:58:02 +0200
+Subject: [PATCH] hurd: Make readlinkat check bogus length returned by
+ translator (BZ 34504)
+Upstream-commit: 3c8d50abebb2d39d21d05710c649645785202371 (https://sourceware.org/git/glibc.git)
+
+---
+ sysdeps/mach/hurd/readlinkat.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/sysdeps/mach/hurd/readlinkat.c b/sysdeps/mach/hurd/readlinkat.c
+index e0b1458f6c3217620f11f1bb26d9093251d7f05e..d35922c60539842f3ca1c74c0dc326d7c377493d 100644
+--- a/sysdeps/mach/hurd/readlinkat.c
++++ b/sysdeps/mach/hurd/readlinkat.c
+@@ -65,7 +65,13 @@ __readlinkat (int fd, const char *file_name, char *buf, size_t len)
+   if (err)
+     goto out;
+ 
++  if (__glibc_unlikely (nread > len))	/* Sanity check for bogus server.	*/
++    {
++      err = EGRATUITOUS;
++      goto out;
++    }
+   len = nread;
++
+   if (rbuf != buf)
+     {
+       memcpy (buf, rbuf, len);
+-- 
+2.55.0
+

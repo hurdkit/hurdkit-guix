@@ -1,0 +1,49 @@
+From c6b2ee6ba7ecc7c8aef565d0fe3d7a7b00a05870 Mon Sep 17 00:00:00 2001
+From: Yelninei <yelninei@tutamail.com>
+Date: Fri, 9 Oct 2026 17:48:33 +0000
+Subject: [PATCH] hurd: seteuids: Change size argument to size_t.
+Upstream-commit: c6b2ee6ba7ecc7c8aef565d0fe3d7a7b00a05870 (https://sourceware.org/git/glibc.git)
+
+setuids is analogous to setgroups so make it match signatures.
+
+This changes ABI on 64b, but this function is essentially unused for
+now, better fix its ABI already.
+---
+ hurd/hurd.h     | 2 +-
+ hurd/seteuids.c | 4 ++--
+ 2 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/hurd/hurd.h b/hurd/hurd.h
+index 05674a93bbb2118cccc9d69f9b14626f0fc1bf89..3f1865c57be2b6e6dc0bdd477b261890cd055607 100644
+--- a/hurd/hurd.h
++++ b/hurd/hurd.h
+@@ -177,7 +177,7 @@ extern int _hurd_change_directory_port_from_fd (struct hurd_port *portcell,
+ 
+ /* Get and set the effective UID set.  */
+ extern int geteuids (int __n, uid_t *__uidset);
+-extern int seteuids (int __n, const uid_t *__uidset);
++extern int seteuids (size_t __n, const uid_t *__uidset);
+ 
+ 
+ /* Split FILE into a directory and a name within the directory.  The
+diff --git a/hurd/seteuids.c b/hurd/seteuids.c
+index ea93e0c51e006dfbe82bc7c95d7477bd811b356b..3be772ae8be4efdb1c465862232e832785ba1a4d 100644
+--- a/hurd/seteuids.c
++++ b/hurd/seteuids.c
+@@ -20,11 +20,11 @@
+ 
+ /* Set the uid set for the current user to UIDS (N of them).  */
+ int
+-seteuids (int n, const uid_t *uids)
++seteuids (size_t n, const uid_t *uids)
+ {
+   error_t err;
+   auth_t newauth;
+-  int i;
++  size_t i;
+   gid_t new[n];
+ 
+   /* Fault before taking locks.  */
+-- 
+2.55.0
+

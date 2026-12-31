@@ -51,7 +51,24 @@
     "glibc-upstream-regexec-regs-double-free.patch"
     ;; tanhf64 and tanhf32x ran the FMA code on a processor without it
     ;; (BZ 34465)
-    "glibc-upstream-x86-64-tanh-aliases.patch"))
+    "glibc-upstream-x86-64-tanh-aliases.patch"
+    ;; SIGKILL to a process that is just ending failed with EINVAL (BZ 35083)
+    "glibc-upstream-hurd-kill-exiting.patch"
+    ;; posix_spawnp without PATH looked in the current directory first
+    ;; (BZ 34932)
+    "glibc-upstream-hurd-spawnp-path.patch"
+    ;; pthread_once hung after its function had thrown an exception
+    ;; (BZ 35066)
+    "glibc-upstream-htl-once-exception.patch"
+    ;; setgroups and seteuids changed the effective ID; the first two are
+    ;; what the third is written on
+    "glibc-upstream-hurd-seteuids-size.patch"
+    "glibc-upstream-hurd-seteuids-copy-send.patch"
+    "glibc-upstream-hurd-setgroups-effective.patch"
+    ;; readlinkat believed a length beyond its buffer (BZ 34504)
+    "glibc-upstream-hurd-readlinkat-length.patch"
+    ;; servers of sockets got a flag that is glibc's to handle
+    "glibc-upstream-hurd-msg-nosignal.patch"))
 
 (define (hurd-upstream-fixes-patches)
   "Files of patches of (hurdkit packages upstream-fixes) for the Hurd, as

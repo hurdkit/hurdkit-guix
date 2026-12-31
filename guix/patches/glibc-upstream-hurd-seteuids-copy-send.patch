@@ -1,0 +1,27 @@
+From 9ca6e677dd9b4e307cd175b9a1a86cd700354f96 Mon Sep 17 00:00:00 2001
+From: Yelninei <yelninei@tutamail.com>
+Date: Fri, 9 Oct 2026 17:48:26 +0000
+Subject: [PATCH] hurd: seteuids: Specify MACH_MSG_TYPE_COPY_SEND.
+Upstream-commit: 9ca6e677dd9b4e307cd175b9a1a86cd700354f96 (https://sourceware.org/git/glibc.git)
+
+This prevents a EMIG_BAD_ARGUMENTS error.
+---
+ hurd/seteuids.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/hurd/seteuids.c b/hurd/seteuids.c
+index 0a1e533bb30179a6b378f363875eb431d7dc8a65..ea93e0c51e006dfbe82bc7c95d7477bd811b356b 100644
+--- a/hurd/seteuids.c
++++ b/hurd/seteuids.c
+@@ -39,7 +39,7 @@ retry:
+     {
+       /* Get a new auth port using those IDs.  */
+       err = __USEPORT (AUTH,
+-		       __auth_makeauth (port, NULL, 0, 0,
++		       __auth_makeauth (port, NULL, MACH_MSG_TYPE_COPY_SEND, 0,
+ 					new, n,
+ 					_hurd_id.aux.uids, _hurd_id.aux.nuids,
+ 					_hurd_id.gen.gids, _hurd_id.gen.ngids,
+-- 
+2.55.0
+
