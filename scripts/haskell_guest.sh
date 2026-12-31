@@ -8,11 +8,26 @@ if grep -q '(operating-system-on-hurdkit' "$GUIX_OS"; then
     export GUIX_ROOT_DISK=virtio-blk GUIX_NIC=virtio
 fi
 
+# Record shutdown in the same verdict as the guest checks. An EXIT trap
+# may call this again after the explicit stop before reporting the verdict.
+stop_guest() {
+    local -n verdict=${1:-status}
+    if ((started)); then
+        started=0
+        if ! guix_vm stop; then
+            echo "FAIL: the guest did not shut down cleanly" >&2
+            verdict=1
+        fi
+    fi
+}
+
 # check_guest_devices: for such a guest, fail unless the booted guest really
 # runs on virtio.  The disk's driver says on the serial console which it is:
 # virtio-blk takes rumpdisk.static's place in the system's Hurd and runs under
 # the name "rumpdisk", so neither the boot modules nor the processes tell the
-# two apart.  The root file system names the disk it is on; pfinet and
+# two apart.  Two processors which write to the console at once mix their
+# lines, so any one line of the driver may be broken: every line of it counts.
+# The root file system names the disk it is on; pfinet and
 # /dev/vnet0 name the network card and its driver; and the processes show one
 # disk server and no netdde.  Needs GUIX_DIR, the guix_vm function and a
 # started guest.
@@ -41,8 +56,8 @@ check_guest_devices() {
                                       sub(/\.static$/, "", part[n])
                                       print part[n] }' <<<"$facts")"
 
-    grep -q 'virtio-blk: wd0: device up' <<<"$console" ||
-        wrong+=("virtio-blk brought up no wd0")
+    grep -q 'virtio-blk: ' <<<"$console" ||
+        wrong+=("the disk's driver is not virtio-blk")
     grep -q 'rumpdisk: Initializing Rump block device layer' <<<"$console" &&
         wrong+=("the real rumpdisk started")
     grep -q '^ROOT .*:device:wd0' <<<"$facts" || wrong+=("the root file system is not on wd0")
@@ -56,7 +71,7 @@ check_guest_devices() {
     if ((${#wrong[@]})); then
         printf 'FAIL: %s\n' "${wrong[@]}"
         echo "boot modules: ${modules//$'\n'/ }"
-        grep -e 'virtio-blk: wd0' -e 'rumpdisk: Initializing' <<<"$console" |
+        grep -e 'virtio-blk: ' -e 'rumpdisk: Initializing' <<<"$console" |
             sed 's/^/console: /'
         echo "the guest's devices and processes:"
         sed 's/^/    /' <<<"$facts"

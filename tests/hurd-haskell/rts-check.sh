@@ -110,6 +110,42 @@ one() {
     fi
 }
 
+# The cross compiler can embed an older libc than the guest's. These two
+# checks exercise libc itself. Keep the compiler's other dependencies, but
+# give the system loader and its directory precedence even over DT_RPATH.
+libc_path() {
+    awk '$1 == "libc.so.0.3" && $2 == "=>" && $3 ~ /^\// { print $3 }'
+}
+
+libc_check() {
+    local prefix=$1 program=$2 system linked listed dir search actual
+    local -a loader=()
+    if [[ $(uname -s) == GNU && -x /run/current-system/profile/bin/true ]]; then
+        system=$(timeout 10 env LD_TRACE_LOADED_OBJECTS=1 /run/current-system/profile/bin/true | libc_path) || system=
+        listed=$(timeout 10 env LD_TRACE_LOADED_OBJECTS=1 "$program") || listed=
+        linked=$(libc_path <<< "$listed")
+        if [[ ! -f $system || ! -f $linked ]]; then
+            echo "$prefix FAIL cannot identify libc: system=$system linked=$linked"
+            status=1
+            return
+        fi
+        actual=$linked
+        if [[ ! $linked -ef $system ]]; then
+            dir=${system%/*}
+            search=$(awk '$2 == "=>" && $3 ~ /^\// {sub(/\/[^/]+$/, "", $3); if (!seen[$3]++) printf ":%s", $3}' <<< "$listed")
+            loader=("$dir/ld-x86-64.so.1" --inhibit-rpath '' --library-path "$dir$search")
+            actual=$(timeout 10 "${loader[@]}" --list "$program" | libc_path) || actual=
+            if [[ ! $actual -ef $system ]]; then
+                echo "$prefix FAIL selected libc=$actual expected=$system linked=$linked"
+                status=1
+                return
+            fi
+        fi
+        echo "$program linked libc=$linked using libc=$actual"
+    fi
+    one "$prefix" 60 "${loader[@]}" "$program"
+}
+
 run() {
     local out=$1 caps=${RC_CAPS:-2} variant check
     cd "$out" || die "cannot enter $out"
@@ -152,10 +188,10 @@ run() {
     fi
     one 'RTS fd-modes' 60 ./fd-modes
     one 'RTS executable-path' 60 ./exe-path "$PWD/exe-path"
-    one 'RTS c memory-return' 60 ./decommit
+    libc_check 'RTS c memory-return' ./decommit
     one 'RTS c partial-release' 60 ./decommit partial
     one 'RTS c recommit' 60 ./decommit recommit
-    one 'RTS c map-fixed-race' 60 ./map-fixed-race
+    libc_check 'RTS c map-fixed-race' ./map-fixed-race
     one 'RTS threaded heap-reuse' 120 ./heap-commit reuse +RTS "-N$caps" -RTS
     one 'RTS threaded heap-race' 200 ./heap-commit race 60 +RTS "-N$caps" -RTS
     if [ -e no-shared ]; then

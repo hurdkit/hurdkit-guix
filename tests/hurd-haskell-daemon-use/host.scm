@@ -6,7 +6,7 @@
 ;;;                          DIR/publish.sec, for "guix publish"
 ;;;   item NAME FILE         add FILE to the store as NAME; print
 ;;;                          ITEM_PATH= and ITEM_HEX=, the recursive sha256
-;;;   inputs PACKAGE LIST    the outputs that building PACKAGE natively for
+;;;   inputs PACKAGE LIST [PACKAGE ...]  the outputs that building natively for
 ;;;                          x86_64-gnu starts from: fetch them as
 ;;;                          substitutes, write their closure to LIST, one
 ;;;                          item a line, and print its size.  Nothing is
@@ -27,7 +27,7 @@
              (ice-9 match))
 
 (define (usage)
-  (display "usage: host.scm keygen DIR | item NAME FILE | inputs PACKAGE LIST\n")
+  (display "usage: host.scm keygen DIR | item NAME FILE | inputs PACKAGE LIST [PACKAGE ...]\n")
   (exit 2))
 
 (define (cmd-keygen directory)
@@ -58,15 +58,17 @@
 (define (module-import? path)
   (string-contains path "-module-import"))
 
-(define (cmd-inputs name list-file)
+(define (cmd-inputs names list-file)
   (with-store store
     (set-build-options store #:use-substitutes? #t #:max-build-jobs 0)
     (parameterize ((%graft? #f))
-      (let* ((drv (package-derivation store (specification->package name)
-                                      "x86_64-gnu" #:graft? #f))
+      (let* ((drvs (map (lambda (name)
+                          (package-derivation store (specification->package name)
+                                              "x86_64-gnu" #:graft? #f))
+                        names))
+             (direct (append-map derivation-inputs drvs))
              (outputs (delete-duplicates
-                       (append-map derivation-input-output-paths
-                                   (derivation-inputs drv))))
+                       (append-map derivation-input-output-paths direct)))
              ;; the Guile modules of the builder are compiled from this
              ;; very goonix; the guest makes them itself
              (wanted (remove module-import? outputs))
@@ -77,9 +79,15 @@
              (inputs (remove (lambda (input)
                                (any module-import?
                                     (derivation-input-output-paths input)))
-                             (derivation-inputs drv))))
-        (format #t "PACKAGE=~a~%" name)
-        (format #t "PACKAGE_DRV=~a~%" (derivation-file-name drv))
+                             direct)))
+        (for-each (lambda (name drv)
+                    (format #t "PACKAGE=~a~%PACKAGE_DRV=~a~%"
+                            name (derivation-file-name drv))
+                    (when (pair? (cdr names))
+                      (format #t "TARGET ~a ~a ~a~%" name
+                              (derivation-file-name drv)
+                              (derivation->output-path drv))))
+                  names drvs)
         (format #t "DIRECT_INPUTS=~a MISSING=~a UNAVAILABLE=~a~%"
                 (length wanted) (length missing) (length unavailable))
         (unless (null? unavailable)
@@ -114,5 +122,5 @@
 (match (command-line)
   ((_ "keygen" directory) (cmd-keygen directory))
   ((_ "item" name file) (cmd-item name file))
-  ((_ "inputs" name list-file) (cmd-inputs name list-file))
+  ((_ "inputs" name list-file rest ...) (cmd-inputs (cons name rest) list-file))
   (_ (usage)))

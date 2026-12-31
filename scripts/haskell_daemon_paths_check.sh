@@ -33,12 +33,6 @@ GUEST_BASE=/tmp/hs-paths
 status=0
 started=0
 guix_vm() { bash "$ROOT/scripts/guix_vm.sh" "$@"; }
-stop_guest() {
-    if ((started)); then
-        started=0
-        guix_vm stop || status=1
-    fi
-}
 trap stop_guest EXIT
 
 # Refuse a port that another guest uses before the image is built.
@@ -53,14 +47,16 @@ started=1
 check_guest_devices || exit 1
 
 # Ship the client and the guest half of the gate.
-tar -C "$FIXTURES" -cf - client.scm guest-gate.sh |
+pin=$(sed -n 's/^(define %goonix-commit "\([0-9a-f]*\)")$/\1/p' "$ROOT/guix/goonix.scm")
+[[ ${#pin} == 40 ]] || exit 1
+tar -C "$FIXTURES" -cf - client.scm guest-gate.sh service.sh |
     guix_vm ssh root "rm -rf $GUEST_BASE && mkdir -p $GUEST_BASE && tar -C $GUEST_BASE -xf -" ||
     { echo "FAIL: could not copy the gate into the guest"; exit 1; }
 
 nonce="$(date +%s)-$$"
 echo "# guest gate, nonce $nonce, GUIX_CPUS=$GUIX_CPUS"
-output="$(guix_vm ssh root env GATE_BASE="$GUEST_BASE" GATE_NONCE="$nonce" \
-    GATE_EXPECT_CPUS="$GUIX_CPUS" timeout "$GUEST_TIMEOUT" bash "$GUEST_BASE/guest-gate.sh" 2>&1)"
+output="$(GUIX_SSH_TIMEOUT=${HASKELL_GATE_SSH_TIMEOUT:-$((GUEST_TIMEOUT + 60))} guix_vm ssh root env GATE_BASE="$GUEST_BASE" GATE_NONCE="$nonce" \
+    GATE_GOONIX="${pin:0:7}" GATE_EXPECT_CPUS="$GUIX_CPUS" timeout "$GUEST_TIMEOUT" bash "$GUEST_BASE/guest-gate.sh" 2>&1)"
 rc=$?
 printf '%s\n' "$output"
 if (( rc == 124 || rc == 137 )); then

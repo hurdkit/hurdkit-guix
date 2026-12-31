@@ -63,7 +63,7 @@ tree of links: nothing of HURD is built again."
      ;; the kernel.
      (device #f))))
 
-(define (hurd-virtio-blk-root-operating-system os)
+(define* (hurd-virtio-blk-root-operating-system os #:key (virtio hurdkit-virtio))
   "Return OS, a Hurd system, with its root disk served by virtio-blk: its
 'hurd' package gets virtio-blk in rumpdisk's place.  The default menu entry
 boots the system as it is finally built, so what a system inheriting from the
@@ -73,9 +73,9 @@ boots the system as it is given here."
   (let* ((present (operating-system-packages os))
          (os (operating-system
               (inherit os)
-              (packages (if (memq hurdkit-virtio present)
+              (packages (if (memq virtio present)
                             present
-                            (cons hurdkit-virtio present)))))
+                            (cons virtio present)))))
          (stock (operating-system-bootloader os))
          (default (bootloader-configuration-default-entry stock)))
     (operating-system
@@ -84,7 +84,7 @@ boots the system as it is given here."
      ;; transformation: apply it to the driver here.
      (hurd (hurd-with-virtio-blk
             (operating-system-hurd os)
-            ((operating-system-transformation os) hurdkit-virtio)))
+            ((operating-system-transformation os) virtio)))
      (bootloader
       (bootloader-configuration
        (inherit stock)

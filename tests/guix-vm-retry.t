@@ -319,7 +319,8 @@ printf '%s\n' "$!" > "$TEST_DIR/guix/qemu.pid"
 printf '%s\n' "$!" >> "$TEST_DIR/synthetic-pids"
 PATH="$TEST_DIR/bin:$PATH" GUIX_DIR="$TEST_DIR/guix" SSH_KEY_DIR="$TEST_DIR/keys" \
     bash "$REPO_ROOT/scripts/guix_vm.sh" stop > "$TEST_DIR/halt-output" 2>&1 || true
-if grep -Fq 'timeout --signal=TERM --kill-after=2s 15s' scripts/guix_vm.sh &&
+if grep -Fq 'GUIX_STOP_SSH_TIMEOUT=${GUIX_STOP_SSH_TIMEOUT:-15}' scripts/guix_vm.sh &&
+   grep -Fq 'timeout --signal=TERM --kill-after=2s "$GUIX_STOP_SSH_TIMEOUT"' scripts/guix_vm.sh &&
    grep -Fxq halt "$TEST_DIR/halt-ssh.argv"; then
     ok 'the halt SSH command has a finite timeout'
 else

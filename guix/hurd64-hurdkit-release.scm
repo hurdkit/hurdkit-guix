@@ -17,4 +17,4 @@
 (operating-system-on-hurdkit (load "hurd64-release.scm")
                              #:kernel (hurdkit-target-variant
                                        gnumach-hurdkit-vm)
-                             #:upstream-fixes? #f)
+                             #:guest 'released)

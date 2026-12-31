@@ -1,0 +1,35 @@
+Give the default pager a client stub for the vm_default_memory_manager_room
+RPC, which the gnumach.defs of older GNU Mach headers do not have.
+diff --git a/mach-defpager/Makefile b/mach-defpager/Makefile
+--- a/mach-defpager/Makefile
++++ b/mach-defpager/Makefile
+@@ -27,7 +27,7 @@ SRCS	:= default_pager.c wiring.c main.c setup.c
+ OBJS 	:= $(SRCS:.c=.o) \
+ 	   $(addsuffix Server.o,\
+ 		       memory_object default_pager memory_object_default exc) \
+-	   default_pager_replyUser.o
++	   default_pager_replyUser.o roomUser.o
+ 
+ HURDLIBS:= ihash shouldbeinlibc
+ LDLIBS:= -lpthread
+diff --git a/mach-defpager/default_pager.c b/mach-defpager/default_pager.c
+--- a/mach-defpager/default_pager.c
++++ b/mach-defpager/default_pager.c
+@@ -68,6 +68,7 @@
+ #include "exc_S.h"
+ 
+ #include "priv.h"
++#include "room_U.h"
+ 
+ #define debug 0
+ 
+diff --git a/mach-defpager/room.defs b/mach-defpager/room.defs
+--- /dev/null
++++ b/mach-defpager/room.defs
+@@ -0,0 +1,6 @@
++subsystem room 4218;
++#include <mach/std_types.defs>
++#include <mach/mach_types.defs>
++routine vm_default_memory_manager_room(
++		host_priv	: host_priv_t;
++		has_room	: boolean_t);

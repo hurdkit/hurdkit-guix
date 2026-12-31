@@ -31,7 +31,7 @@ check_guest_devices || exit 1
 guix_vm ssh peon 'cat > /tmp/ghc-check.sh' \
     < "$ROOT/tests/hurd-ghc-native/guest-check.sh" || exit 1
 # a login shell does not come with the system profile for a command
-guix_vm ssh peon "export PATH=/run/current-system/profile/bin:\$PATH
+GUIX_SSH_TIMEOUT=${GHC_NATIVE_SSH_TIMEOUT:-5500} guix_vm ssh peon "export PATH=/run/current-system/profile/bin:\$PATH
     export GHC_CHECK_STEPS='${GHC_CHECK_STEPS:-}'
     df -k / && timeout --kill-after=30 5400 sh /tmp/ghc-check.sh" || status=1
 

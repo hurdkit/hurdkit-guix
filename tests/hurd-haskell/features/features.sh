@@ -18,7 +18,7 @@ here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 
 die() { echo "features: $*" >&2; exit 2; }
 
-programs='Resize Sparks Gc Async Stm Deadlock Fork Eventlog Reports Affinity Manager Bound Children Files Regions Enumerate Options Ports Session Arena Census Objects'
+programs='Resize Sparks Gc Async Stm Deadlock Fork ForkLocks Eventlog Reports Affinity Manager Bound Children Files Regions Enumerate Options Ports Session Arena Census Objects'
 
 # PROGRAM|CHECK|runtime options|broken: argument|broken: runtime options
 # @ stands for the number of capabilities.
@@ -49,6 +49,7 @@ Deadlock|blocked-stm|-N@|mutant|-N@
 Deadlock|blocked-bound|-N@|mutant|-N@
 Deadlock|blocked-finalizer|-N@|mutant|-N@
 Fork|fork-process|-N@|mutant|-N@
+ForkLocks|fork-locks|-N@|mutant|-N@
 Manager|write-stm|-N@|mutant|-N@
 Manager|close-stm|-N@|mutant|-N@
 Manager|close-callback|-N@|mutant|-N@

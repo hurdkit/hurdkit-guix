@@ -49,16 +49,10 @@ index 617c7c08a4..60060aaba7 100644
        if (! signo || !(_hurd_sigstate_actions (ss) [signo].sa_flags & SA_RESTART))
          ss->intr_port = MACH_PORT_NULL;
      }
-@@ -1658,12 +1659,17 @@ post_pending (struct hurd_sigstate *ss, sigset_t pending, void (*reply) (void))
-   for (signo = 1; signo < NSIG; ++signo)
-     if (__sigismember (&pending, signo))
-       {
+@@ -1661 +1662 @@ post_pending (struct hurd_sigstate *ss, sigset_t pending, void (*reply) (void))
 -	detail = sigstate_clear_pending (ss, signo);
 +	detail = _hurd_sigstate_clear_pending (ss, signo);
- 	_hurd_sigstate_unlock (ss);
- 
- 	/* Will reacquire the lock, except if the signal is traced.  */
- 	if (! post_signal (ss, signo, &detail, 0, reply))
+@@ -1666,4 +1667,9 @@ post_pending (struct hurd_sigstate *ss, sigset_t pending, void (*reply) (void))
  	  return 0;
 +
 +	/* Another thread may have cleared pending signals via

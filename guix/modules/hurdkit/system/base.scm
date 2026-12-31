@@ -5,9 +5,11 @@
   #:use-module (hurdkit packages hurd)
   #:use-module (hurdkit packages libc)
   #:use-module (hurdkit packages upstream-fixes)
+  #:use-module (hurdkit packages virtio)
   #:use-module (hurdkit system)
   #:use-module (hurdkit system virtio-blk)
   #:use-module (hurdkit system virtio-net)
+  #:use-module (ice-9 match)
   #:export (operating-system-on-hurdkit))
 
 ;; GNU Mach and its headers link no libc: they stay as they are.  So does the
@@ -33,25 +35,47 @@ for the build machine."
                             on-hurdkit-libc
                             (operating-system-transformation os)))))
 
+(define (guest-parts guest kernel)
+  "Return KERNEL or the one of GUEST, and GUEST's Hurd, virtio drivers and
+transformation as four values.  An unknown GUEST is an error by `match'."
+  (match guest
+    ('development
+     (values kernel hurd-hurdkit/upstream-fixes hurdkit-virtio with-glibc-upstream-fixes))
+    ('released
+     (values kernel hurd-hurdkit/hk-libc hurdkit-virtio identity))
+    ('open-requests
+     ;; Lazy resolve-interface keeps base.scm from loading open-requests.scm
+     ;; (and pulling open forks into the module graph) for other guests.
+     (let ((m (resolve-interface '(hurdkit packages open-requests))))
+       (values (if (eq? kernel gnumach-hurdkit-smp)
+                   (module-ref m 'gnumach-hurdkit-smp/open-requests)
+                   kernel)
+               (module-ref m 'hurd-hurdkit/open-requests)
+               (module-ref m 'hurdkit-virtio/open-requests)
+               (module-ref m 'with-open-requests))))))
+
 (define* (operating-system-on-hurdkit os #:key (kernel gnumach-hurdkit-smp)
-                                      (upstream-fixes? #t))
-  "Return OS on Hurdkit's parts: KERNEL, by default its GNU Mach for several
-processors, its Hurd and its glibc, the root disk on virtio-blk and the network
-card on virtio-net.  Unless UPSTREAM-FIXES? is false, the Hurd and the glibc
-also have the fixes of (hurdkit packages upstream-fixes).  The guest boots with
-the disk and the card attached so: GUIX_ROOT_DISK=virtio-blk and GUIX_NIC=virtio
-for scripts/guix_vm.sh."
+                                      (guest 'development))
+  "Return OS on Hurdkit's parts, according to GUEST:
+- 'development (default): KERNEL's GNU Mach for several processors, Hurd and
+  glibc, plus upstream's fixes of (hurdkit packages upstream-fixes);
+- 'released: the pins alone, without upstream's fixes;
+- 'open-requests: GNU Mach, Hurd, glibc and virtio drivers of branch
+  open-requests (guix/modules/hurdkit/packages/open-requests.scm), plus
+  upstream's fixes.
+All three use virtio-blk root and virtio-net; boot with GUIX_ROOT_DISK=virtio-blk
+and GUIX_NIC=virtio."
   ;; virtio-blk last: it changes the 'hurd' of what it is given, and its
   ;; rumpdisk entry boots that.  The Hurd is named as built on Hurdkit's
   ;; glibc, since the boot modules are lowered outside the operating system's
   ;; transformation.
-  (let ((hurd (if upstream-fixes?
-                  hurd-hurdkit/upstream-fixes
-                  hurd-hurdkit/hk-libc))
-        (with-fixes (if upstream-fixes? with-glibc-upstream-fixes identity)))
-    (hurd-virtio-blk-root-operating-system
-     (hurd-virtio-net-operating-system
-      (operating-system-on-hurdkit-libc
-       (operating-system-with-hurd os hurd #:kernel kernel)
-       with-fixes)
-      #:hurd hurd))))
+  (call-with-values (lambda () (guest-parts guest kernel))
+    (lambda (kernel hurd virtio with-fixes)
+      (hurd-virtio-blk-root-operating-system
+       (hurd-virtio-net-operating-system
+        (operating-system-on-hurdkit-libc
+         (operating-system-with-hurd os hurd #:kernel kernel)
+         with-fixes)
+        #:hurd hurd
+        #:virtio virtio)
+       #:virtio virtio))))

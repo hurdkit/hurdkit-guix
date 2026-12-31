@@ -58,10 +58,10 @@ guix_vm ssh root 'readlink -f /run/current-system/profile/hurd/netdde'
 # Data over netdde's e1000, checked by content in both directions.
 head -c "$((DATA_MIB * 1048576))" /dev/urandom >"$tmp/up"
 want="$(sha256sum <"$tmp/up")"
-got="$(timeout 600 bash "$ROOT/scripts/guix_vm.sh" ssh root \
+got="$(GUIX_SSH_TIMEOUT=${NETDDE_SSH_TIMEOUT:-600} bash "$ROOT/scripts/guix_vm.sh" ssh root \
     'cat >/tmp/netdde-data && sha256sum </tmp/netdde-data' <"$tmp/up")"
 [[ "$got" == "$want" ]] || fail "host to guest: sent '$want', the guest has '$got'"
-back="$(timeout 600 bash "$ROOT/scripts/guix_vm.sh" ssh root \
+back="$(GUIX_SSH_TIMEOUT=${NETDDE_SSH_TIMEOUT:-600} bash "$ROOT/scripts/guix_vm.sh" ssh root \
     'cat /tmp/netdde-data' | sha256sum)"
 [[ "$back" == "$want" ]] || fail "guest to host: sent '$want', got back '$back'"
 echo "# $DATA_MIB MiB each way over e1000 done"
@@ -99,8 +99,11 @@ for ((burst = 1; burst <= BURSTS; burst++)); do
         >"/dev/udp/127.0.0.1/$UDP_PORT" || fail "burst $burst was not sent"
     since=$SECONDS answer=
     while ((SECONDS - since < PATIENCE)); do
-        if timeout 30 bash "$ROOT/scripts/guix_vm.sh" ssh root true 2>/dev/null; then
+        if GUIX_SSH_TIMEOUT=${GUIX_LOGIN_TIMEOUT:-30} bash "$ROOT/scripts/guix_vm.sh" ssh root true; then
             answer=$((SECONDS - since))
+            break
+        elif [[ $? == 124 ]]; then
+            fail "login timed out after burst $burst"
             break
         fi
         sleep 1

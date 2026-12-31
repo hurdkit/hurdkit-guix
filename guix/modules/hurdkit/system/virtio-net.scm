@@ -19,7 +19,7 @@
                      (device "vnet0")
                      (value "10.0.2.15/24"))))))
 
-(define (virtio-net-activation hurd)
+(define (virtio-net-activation hurd virtio)
   ;; This is passive on purpose.  The pfinet networking activation opens
   ;; /dev/vnet0 and thereby starts virtio-net; no Shepherd service ordering
   ;; or separately started driver is needed.
@@ -28,7 +28,7 @@
       (mkdir-p "/dev")
       (invoke #$(file-append hurd "/bin/settrans")
               "--create" "/dev/vnet0"
-              #$(file-append hurdkit-virtio "/bin/virtio-net") "--serve")))
+              #$(file-append virtio "/bin/virtio-net") "--serve")))
 
 (define (virtio-net-service svc)
   ;; operating-system-with-hurd changes the kind of the static networking
@@ -42,19 +42,19 @@
                       network))
                 (service-value svc))))
 
-(define* (hurd-virtio-net-operating-system os #:key (hurd hurd))
+(define* (hurd-virtio-net-operating-system os #:key (hurd hurd) (virtio hurdkit-virtio))
   "Return OS using virtio-net as its only NIC and no netdde package.
 The HURD package supplies settrans and pfinet."
   (operating-system
    (inherit os)
-   (packages (cons hurdkit-virtio
+   (packages (cons virtio
                    (filter (lambda (package)
                              (not (string-prefix? "netdde"
                                                   (package-name package))))
                            (operating-system-packages os))))
    (services
     (cons (simple-service 'hurdkit-virtio-net activation-service-type
-                          (virtio-net-activation hurd))
+                          (virtio-net-activation hurd virtio))
           (map (lambda (svc)
                  (if (memq (service-type-name (service-kind svc))
                            '(static-networking hurd-static-networking))

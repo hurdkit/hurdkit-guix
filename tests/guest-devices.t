@@ -73,10 +73,16 @@ expect 'a guest on virtio passes' 0 '^PASS'
 
 boot "${rumpdisk[@]}"
 expect 'a guest with rumpdisk fails' 1 '^FAIL: the real rumpdisk started'
-expect 'nothing says that virtio-blk brought up its disk' 1 '^FAIL: virtio-blk brought up no wd0'
+expect 'nothing says that virtio-blk drives the disk' 1 "^FAIL: the disk's driver is not virtio-blk"
 
 boot "${modules[@]}"
-expect 'a console without the line of the driver fails' 1 '^FAIL: virtio-blk brought up no wd0'
+expect 'a console without a line of the driver fails' 1 "^FAIL: the disk's driver is not virtio-blk"
+
+# What two processors made of two lines when both wrote at once.
+boot "${modules[@]}" 'virtio-blk: bootstrap mode' \
+     'virtio-blk: virtio device 1000 at 0000:00vi:r0t6.io0-b' \
+     'lk: wd0: device up, 2901299200 bytes'
+expect 'a console with mixed lines passes' 0 '^PASS'
 
 boot "${virtio_blk[@]}" 'rumpdisk rumpdisk: Initializing Rump block device layer...'
 facts vnet0 virtio-net "${virtio_processes[@]}" '     9 /hurd/rumpdisk'

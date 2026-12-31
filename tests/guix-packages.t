@@ -20,8 +20,12 @@ mapfile -t packages < <(sed -n 's/^(define-public \([a-z0-9-]*\)$/\1/p;
     s/^(define-public \([a-z0-9-]*\) .*/\1/p' guix/modules/hurdkit/packages/*.scm |
     grep -v '^%' | sort -u)
 mapfile -t systems < <(ls guix/hurd64*.scm)
+# Packages which the open-requests guest has under the same name, and the
+# modules of the pinned ones.
+pinned=("gnumach-hurdkit-smp hurd" "glibc-hurdkit-cross libc"
+        "hurdkit-virtio virtio")
 
-echo "1..$(( ${#packages[@]} + ${#systems[@]} + 1 ))"
+echo "1..$(( ${#packages[@]} + ${#pinned[@]} + ${#systems[@]} + 1 ))"
 failures=0
 number=0
 check() {
@@ -38,6 +42,21 @@ check() {
 for package in "${packages[@]}"; do
     check "package $package evaluates" \
         "$GUIX" build -L guix/modules --target=x86_64-pc-gnu -n "$package"
+done
+derivation() {
+    "$GUIX" build -L guix/modules --target=x86_64-pc-gnu --no-grafts -d "$@"
+}
+name_means_pinned() {
+    local named expected
+    named="$(derivation "$1")"
+    expected="$(derivation -e "(@ (hurdkit packages $2) $1)")"
+    [[ -n "$named" && "$named" == "$expected" ]]
+}
+for package in "${pinned[@]}"; do
+    # Two words: the name and the module.
+    # shellcheck disable=SC2086
+    check "the name ${package% *} means the pinned package" \
+        name_means_pinned $package
 done
 # Most declarations read the accounts' public keys from img/keys, which
 # make guix-image creates; the released ones and their base do not, and

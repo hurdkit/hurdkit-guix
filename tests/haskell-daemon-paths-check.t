@@ -44,6 +44,21 @@ check 'the host script has its own SSH port default, not the earlier gates'  \
 check 'the guest gate classifies timeouts, ssh and other exits apart' \
     bash -c 'grep -qF "rc == 124" "$0" && grep -qF "rc == 255" "$0"' "$HOST"
 
+source "$FIXTURES/service.sh" || exit 1
+pkg=/gnu/store/example-goonix-with-haskell-daemon
+suffix=1.5.0-goonix.1234567/bin/guix-daemon
+wrapper=$pkg-$suffix
+hs=/gnu/store/example-goonix-hurd-haskell-daemon-$suffix
+direct() { [[ $(daemon_binary "$pkg-direct-$suffix" "$hs" 1234567 </dev/null) == "$hs" ]]; }
+wrapped() { printf '%s\0--listen\0' "$1" | daemon_binary "$wrapper" "$wrapper" 1234567; }
+launches_haskell() { [[ $(wrapped "$hs") == "$hs" ]]; }
+rejects_cpp() { ! wrapped "$wrapper.cxx"; }
+rejects_stale() { ! wrapped "${hs/1234567/7654321}"; }
+check 'direct package resolves to the pinned binary' direct
+check 'wrapper launched the pinned daemon' launches_haskell
+check 'wrapper fell back to C++' rejects_cpp
+check 'wrapper launched a different revision' rejects_stale
+
 # The Guix client needs the goonix Guix; without it only the file checks run.
 GUIX="${GUIX:-guix}"
 if ! "$GUIX" --version 2>/dev/null | head -n 1 | grep -q goonix; then
