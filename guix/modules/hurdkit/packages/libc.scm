@@ -43,9 +43,9 @@
 ;; servers the guest runs.  The hashes are nar hashes of the git archives
 ;; (guix hash -S nar -x).
 (define %mig-hurdkit-commit "baae7623a174f6007ad731f1698b8ed46a503d6b")
-(define %glibc-hurdkit-commit "171513e99e149cc57f39adefa1f37ae429a50c8e")
+(define %glibc-hurdkit-commit "767cfc9b68cea52023062c5070313f3674849f59")
 (define %glibc-hurdkit-hash
-  "1vw1iqvw6c1r0g30kmbjb9f97564ah3fhl2w7cybayvq4frhnhd7")
+  "0bdwmjmsnic3f15wclmbr6n6d87cypj2idmkhws77w4mj1s3dm4y")
 
 ;; The GNU Mach headers have a pin of their own, apart from the kernel's: a
 ;; new kernel then does not rebuild the toolchain and all that is built with
