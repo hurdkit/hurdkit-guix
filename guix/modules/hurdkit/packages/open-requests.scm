@@ -5,6 +5,7 @@
   #:use-module (guix gexp)
   #:use-module (guix git-download)
   #:use-module (guix packages)
+  #:use-module (guix utils)
   #:use-module (hurdkit packages hurd)
   #:use-module (hurdkit packages libc)
   #:use-module (hurdkit packages upstream-fixes)
@@ -97,13 +98,10 @@
                         #:libc glibc-hurdkit-cross/open-requests))
     (name "gcc-hurdkit-cross")))
 
-;; What the Hurd of the branch calls and the toolchain's pinned Mach headers do
-;; not declare yet: only the GNU Mach of the branch has these.
-(define %newer-rpc-patches
-  '("hurd-default-pager-room.patch"))
-
 ;; Built on the toolchain's pinned Hurd and Mach headers and glibc, so the
-;; patches of hurd-hurdkit for goonix's older ones stay left out.
+;; patches of hurd-hurdkit for goonix's older ones stay left out.  The Hurd
+;; makes its stubs for Hurdkit's own kernel calls itself.  Their list comes
+;; from the GNU Mach of the branch, as the pinned headers do not have it yet.
 (define-public hurd-hurdkit/open-requests
   (let ((ver (git-version "0.9" "2" %hurd-open-requests-commit)))
     (hurdkit-built-with
@@ -124,9 +122,19 @@
            (append
             (remove %older-toolchain-patch?
                     (origin-patches (package-source hurd-hurdkit)))
-            (map (lambda (name) (local-file (hurdkit-patch name)))
-                 %newer-rpc-patches)
-            (hurd-upstream-fixes-patches))))))
+            (hurd-upstream-fixes-patches)))))
+       (arguments
+        (substitute-keyword-arguments (package-arguments hurd-hurdkit)
+          ((#:phases phases #~%standard-phases)
+           #~(modify-phases #$phases
+               (add-after 'unpack 'take-own-kernel-calls
+                 (lambda _
+                   (mkdir-p "include/mach")
+                   (copy-file
+                    #$(file-append
+                       (package-source gnumach-hurdkit-smp/open-requests)
+                       "/include/mach/hurdkit.defs")
+                    "include/mach/hurdkit.defs"))))))))
      gcc-hurdkit-cross/open-requests
      glibc-hurdkit-cross/open-requests
      #f)))
