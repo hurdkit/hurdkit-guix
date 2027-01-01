@@ -18,7 +18,7 @@ here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 
 die() { echo "features: $*" >&2; exit 2; }
 
-programs='Resize Sparks Gc Async Stm Deadlock Fork ForkLocks Eventlog Reports Affinity Manager Bound Children Files Regions Enumerate Options Ports Session Arena Census Objects'
+programs='Resize Sparks Gc Marks Async Stm Deadlock Fork ForkLocks Eventlog Reports Affinity Manager Bound Children Files Regions Enumerate Options Ports Session Arena Census Objects'
 
 # PROGRAM|CHECK|runtime options|broken: argument|broken: runtime options
 # @ stands for the number of capabilities.
@@ -33,6 +33,11 @@ Gc|gc-serial|-N@ -qg -T||-N@ -T
 Gc|gc-nursery|-N@ -A64k -T||-N@ -A64m -T
 Gc|gc-idle|-N@ -I0.01 -A64m -T||-N@ -I0 -A64m -T
 Gc|nonmoving||mutant|
+Marks|mark-start||mutant|
+Marks|mark-exit||mutant|
+Marks|mark-sync||mutant|
+Marks|mark-fork||mutant|
+Marks|mark-pause||mutant|
 Async|throwto-caps|-N@|mutant|-N@
 Async|throwto-rounds|-N@|mutant|-N@
 Async|throwto-mvar|-N@|mutant|-N@
@@ -117,6 +122,7 @@ build() {
             Async|Affinity) extra=(features.c) ;;
             Bound) extra=(bound.c) ;;
             Arena) extra=(arena.c) ;;
+            Marks) extra=(marks.c) ;;
             Census) extra=(-prof -fprof-auto) ;;
             Objects) extra=(-fhpc -hpcdir "o-$p") ;;
             Enumerate) extra=(enumerate.c) ;;
