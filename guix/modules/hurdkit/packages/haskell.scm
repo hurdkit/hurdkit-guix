@@ -42,7 +42,14 @@
         (local-file (hurdkit-patch "ghc-rts-waiting-loops.patch"))
         ;; "+RTS -Di" does not read an operand of a bytecode instruction as a
         ;; pointer.
-        (local-file (hurdkit-patch "ghc-rts-disassembler-brk-fun.patch"))))
+        (local-file (hurdkit-patch "ghc-rts-disassembler-brk-fun.patch"))
+        ;; hurdkit-guix's own: with the non-moving collector, a program does not
+        ;; stand forever at its end or in rts_pause, and the children of
+        ;; forkProcess have a collector as well.
+        (local-file (hurdkit-patch "ghc-rts-nonmoving-exit.patch"))
+        (local-file (hurdkit-patch "ghc-rts-nonmoving-start.patch"))
+        (local-file (hurdkit-patch "ghc-rts-nonmoving-block.patch"))
+        (local-file (hurdkit-patch "ghc-rts-nonmoving-fork.patch"))))
 
 ;; Debian's three hurd-amd64 patches for GHC 9.10 (origin headers in the
 ;; patch files): getExecutablePath on gnu_HOST_OS, the "gnu" OS encoding,

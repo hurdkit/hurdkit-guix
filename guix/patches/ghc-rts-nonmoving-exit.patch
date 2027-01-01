@@ -1,0 +1,77 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed BSD-3-Clause, like GHC itself.
+# With --nonmoving-gc a program could stand forever at its end.  At the end of a
+# concurrent mark the collector's thread looks once whether the program is
+# ending, and then stops all capabilities (nonmovingMark_ in
+# rts/sm/NonMoving.c).  When the program began to end after that look,
+# shutdownCapabilities () took the capabilities for good, the thread waited for
+# one of them, and nonmovingExit () waited for the thread.  Now exitScheduler ()
+# lets a mark in progress finish first.
+# While another thread stops all capabilities, the collector's thread waits
+# until that is over (requestSync).  This was signalled without the lock, so the
+# signal could come after the look at pending_sync and before the wait, and was
+# lost: the mark stood until the next collection, or forever after the last one.
+# GHC's development version has the same code.
+--- a/rts/Schedule.c
++++ b/rts/Schedule.c
+@@ -1409,6 +1409,17 @@ scheduleNeedHeapProfile( bool ready_to_g
+  * -------------------------------------------------------------------------- */
+ 
+ #if defined(THREADED_RTS)
++// The pending sync is over: wake up a thread that waits for this in
++// requestSync(). We take the lock, as it may have seen pending_sync and not be
++// waiting yet.
++static void finishSync (void)
++{
++    ACQUIRE_LOCK(&sync_finished_mutex);
++    RELAXED_STORE(&pending_sync, 0);
++    signalCondition(&sync_finished_cond);
++    RELEASE_LOCK(&sync_finished_mutex);
++}
++
+ void stopAllCapabilities
+     ( Capability **pCap     // [in/out] This thread's task's owned capability.
+                             //          pCap may be NULL if no capability is owned.
+@@ -1439,8 +1450,7 @@ void stopAllCapabilitiesWith (Capability
+ 
+     acquireAllCapabilities(pCap ? *pCap : NULL, task);
+ 
+-    RELAXED_STORE(&pending_sync, 0);
+-    signalCondition(&sync_finished_cond);
++    finishSync();
+ }
+ #endif
+ 
+@@ -1896,8 +1906,7 @@ delete_threads_and_gc:
+ #if defined(THREADED_RTS)
+     // reset pending_sync *before* GC, so that when the GC threads
+     // emerge they don't immediately re-enter the GC.
+-    RELAXED_STORE(&pending_sync, 0);
+-    signalCondition(&sync_finished_cond);
++    finishSync();
+     config.parallel = gc_type == SYNC_GC_PAR;
+     GarbageCollect(config, cap, idle_cap);
+ #else
+@@ -2136,6 +2145,8 @@ forkProcess(HsStablePtr *entry
+         }
+ 
+         initMutex(&all_tasks_mutex);
++        initMutex(&sync_finished_mutex);
++        initCondition(&sync_finished_cond);
+ #endif
+ 
+ #if defined(TRACING)
+@@ -2789,6 +2800,13 @@ exitScheduler (bool wait_foreign USED_IF
+     }
+     ASSERT(getSchedState() == SCHED_SHUTTING_DOWN);
+ 
++    // Let a concurrent mark finish before we take the capabilities for good.
++    // It looks at sched_state only once (see nonmovingMark_), and may have done
++    // so before we changed it. Then it stops all capabilities, and would wait
++    // forever for one of ours, while nonmovingExit() waits for the mark.
++    nonmovingBlockConcurrentMark(true);
++    nonmovingUnblockConcurrentMark();
++
+     shutdownCapabilities(task, wait_foreign);
+ 
+     exitMyTask();

@@ -1,0 +1,157 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed BSD-3-Clause, like GHC itself.
+# With --nonmoving-gc rts_pause () could stand forever.  It blocks concurrent
+# marks first, and then waits for all capabilities.  Marks were blocked by
+# keeping the lock concurrent_coll_lock, and a major collection, which has all
+# capabilities, takes that lock to see whether a mark is in progress.  Now a
+# thread which blocks marks is only counted, and a collection begins no mark
+# meanwhile, as if one were in progress.  To leave no gap between this decision
+# and the beginning of the mark, the collection reserves it.
+# GHC's development version has the same code.
+--- a/rts/sm/GC.c
++++ b/rts/sm/GC.c
+@@ -355,9 +355,10 @@ GarbageCollect (struct GcConfig config,
+   deadlock_detect_gc = config.deadlock_detect;
+ 
+ #if defined(THREADED_RTS)
+-  if (major_gc && RtsFlags.GcFlags.useNonmoving && nonmovingConcurrentMarkIsRunning()) {
++  if (major_gc && RtsFlags.GcFlags.useNonmoving && !nonmovingReserveMark()) {
+       /* If there is already a concurrent major collection running then
+-       * there is no benefit to starting another.
++       * there is no benefit to starting another. Nor do we start one while
++       * another thread has blocked them, e.g. to pause the RTS.
+        * TODO: Catch heap-size runaway.
+        */
+       N--;
+--- a/rts/sm/NonMoving.c
++++ b/rts/sm/NonMoving.c
+@@ -846,6 +846,7 @@ void nonmovingCollect(StgWeak **dead_wea
+         trace(TRACE_nonmoving_gc, "Aborted nonmoving collection due to on-going collection");
+     } else if (getSchedState() > SCHED_RUNNING) {
+         trace(TRACE_nonmoving_gc, "Aborted nonmoving collection due to on-going shutdown");
++        nonmovingCancelMark();
+         return;
+     }
+ #else
+@@ -954,6 +955,9 @@ void nonmovingCollect(StgWeak **dead_wea
+         // Use the weak and thread lists from the preparation for any new weaks and
+         // threads found to be dead in mark.
+         nonmovingMark_(mark_queue, dead_weaks, resurrected_threads, false);
++#if defined(THREADED_RTS)
++        nonmovingCancelMark();
++#endif
+ 
+         ACQUIRE_SM_LOCK;
+     }
+@@ -1013,6 +1017,10 @@ MarkQueue *concurrent_mark_roots;
+ Condition start_concurrent_mark_cond;
+ Condition concurrent_coll_finished_cond;
+ enum ConcurrentWorkerState concurrent_worker_state;
++// A major collection is about to begin a mark: see nonmovingReserveMark().
++static bool concurrent_mark_reserved;
++// How many threads have blocked marks: see nonmovingBlockConcurrentMark().
++static uint32_t concurrent_mark_blocked;
+ bool stop_concurrent_worker;
+ OSThreadId concurrent_worker_thread;
+ 
+@@ -1061,6 +1069,8 @@ static void nonmovingInitConcurrentWorke
+     stop_concurrent_worker = false;
+     concurrent_worker_state = CONCURRENT_WORKER_IDLE;
+     concurrent_mark_roots = NULL;
++    concurrent_mark_reserved = false;
++    concurrent_mark_blocked = 0;
+ 
+     if (createOSThread(&concurrent_worker_thread, "nonmoving-mark",
+                        nonmovingConcurrentMarkWorker, NULL) != 0) {
+@@ -1090,6 +1100,7 @@ static void nonmovingStartConcurrentMark
+ {
+     ACQUIRE_LOCK(&concurrent_coll_lock);
+     CHECK(concurrent_worker_state != CONCURRENT_WORKER_RUNNING);
++    concurrent_mark_reserved = false;
+     concurrent_worker_state = CONCURRENT_WORKER_RUNNING;
+     concurrent_mark_roots = roots;
+     RELAXED_STORE(&nonmoving_write_barrier_enabled, true);
+@@ -1105,9 +1116,31 @@ bool nonmovingConcurrentMarkIsRunning(vo
+     return running;
+ }
+ 
++// May this major collection begin a mark? Not while another one is in progress,
++// nor while a thread has blocked them. If it may, then it has to begin the mark
++// or to call nonmovingCancelMark().
++bool nonmovingReserveMark(void)
++{
++    ACQUIRE_LOCK(&concurrent_coll_lock);
++    concurrent_mark_reserved =
++        concurrent_worker_state != CONCURRENT_WORKER_RUNNING && concurrent_mark_blocked == 0;
++    bool reserved = concurrent_mark_reserved;
++    RELEASE_LOCK(&concurrent_coll_lock);
++    return reserved;
++}
++
++void nonmovingCancelMark(void)
++{
++    ACQUIRE_LOCK(&concurrent_coll_lock);
++    concurrent_mark_reserved = false;
++    broadcastCondition(&concurrent_coll_finished_cond);
++    RELEASE_LOCK(&concurrent_coll_lock);
++}
++
+ // Prevent the initiation of concurrent marking. Used by the sanity checker to
+ // avoid racing with the concurrent mark thread.
+-// If `wait` then wait until on-going marking has finished.
++// If `wait` then wait until on-going marking has finished. The caller must not
++// have a capability then, since a mark needs all of them to finish.
+ // Returns true if successfully blocked, false if mark is running.
+ bool nonmovingBlockConcurrentMark(bool wait)
+ {
+@@ -1115,19 +1148,22 @@ bool nonmovingBlockConcurrentMark(bool w
+         return true;
+     }
+     ACQUIRE_LOCK(&concurrent_coll_lock);
++    concurrent_mark_blocked++;
+     if (wait) {
+-        while (concurrent_worker_state == CONCURRENT_WORKER_RUNNING) {
++        while (concurrent_mark_reserved
++               || concurrent_worker_state == CONCURRENT_WORKER_RUNNING) {
+             waitCondition(&concurrent_coll_finished_cond, &concurrent_coll_lock);
+         }
+     }
+     bool running = concurrent_worker_state == CONCURRENT_WORKER_RUNNING;
+-    // N.B. We don't release concurrent_coll_lock to block marking.
+     if (running) {
+-        RELEASE_LOCK(&concurrent_coll_lock);
+-        return false;
+-    } else {
+-        return true;
++        concurrent_mark_blocked--;
+     }
++    // N.B. We don't keep concurrent_coll_lock to block marking. A collection has
++    // all capabilities when it takes this lock, and the caller may be about to
++    // wait for a capability.
++    RELEASE_LOCK(&concurrent_coll_lock);
++    return !running;
+ }
+ 
+ void nonmovingUnblockConcurrentMark(void)
+@@ -1135,6 +1171,8 @@ void nonmovingUnblockConcurrentMark(void
+     if (!RtsFlags.GcFlags.useNonmoving) {
+         return;
+     }
++    ACQUIRE_LOCK(&concurrent_coll_lock);
++    concurrent_mark_blocked--;
+     RELEASE_LOCK(&concurrent_coll_lock);
+ }
+ 
+--- a/rts/sm/NonMoving.h
++++ b/rts/sm/NonMoving.h
+@@ -154,6 +154,10 @@ extern memcount nonmoving_segment_live_w
+ void nonmovingInit(void);
+ void nonmovingExit(void);
+ bool nonmovingConcurrentMarkIsRunning(void);
++#if defined(THREADED_RTS)
++bool nonmovingReserveMark(void);
++void nonmovingCancelMark(void);
++#endif
+ 
+ bool nonmovingBlockConcurrentMark(bool wait);
+ void nonmovingUnblockConcurrentMark(void);

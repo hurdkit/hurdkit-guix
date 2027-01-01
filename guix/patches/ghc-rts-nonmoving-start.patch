@@ -1,0 +1,33 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed BSD-3-Clause, like GHC itself.
+# With --nonmoving-gc a short program could stand forever at its end.  The
+# collector's thread waited for a request without a look at whether there was
+# one already.  When the program ended before the thread got there, the thread
+# waited for the request to stop, and nonmovingExit () for the thread.  A mark
+# requested before that was lost, with the memory of its queue.
+# GHC's development version has the same code.
+--- a/rts/sm/NonMoving.c
++++ b/rts/sm/NonMoving.c
+@@ -1022,8 +1022,12 @@ static void* nonmovingConcurrentMarkWork
+ 
+     ACQUIRE_LOCK(&concurrent_coll_lock);
+     while (true) {
+-        concurrent_worker_state = CONCURRENT_WORKER_IDLE;
+-        waitCondition(&start_concurrent_mark_cond, &concurrent_coll_lock);
++        // Look first: when this thread has just been created, a mark or its end
++        // may have been requested before it got here.
++        while (concurrent_worker_state != CONCURRENT_WORKER_RUNNING
++               && !stop_concurrent_worker) {
++            waitCondition(&start_concurrent_mark_cond, &concurrent_coll_lock);
++        }
+         if (stop_concurrent_worker) {
+             concurrent_worker_state = CONCURRENT_WORKER_STOPPED;
+             concurrent_worker_thread = 0;
+@@ -1042,6 +1046,7 @@ static void* nonmovingConcurrentMarkWork
+         nonmovingMark_(mark_queue, &dead_weaks, &resurrected_threads, true);
+ 
+         ACQUIRE_LOCK(&concurrent_coll_lock);
++        concurrent_worker_state = CONCURRENT_WORKER_IDLE;
+         broadcastCondition(&concurrent_coll_finished_cond);
+     }
+ }
