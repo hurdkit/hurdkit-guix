@@ -705,12 +705,13 @@ toolchain, together with its target inputs."
     (version (package-version hurd-hurdkit))
     (source (package-source hurd-hurdkit-headers))))
 
-;; Patches of hurd-hurdkit that stand in for what goonix's older GNU Mach
-;; headers lack; the headers above have it.
-(define %older-headers-patches
+;; Patches of hurd-hurdkit for goonix's older GNU Mach headers and glibc; the
+;; ones above need none of them.
+(define %older-toolchain-patches
   '("hurd-bpf-opcodes.patch"
     "hurd-task-max-priority.patch"
-    "hurd-vm-page-read-if-present.patch"))
+    "hurd-vm-page-read-if-present.patch"
+    "hurd-fstests-libpthread.patch"))
 
 ;; The Hurd of the guest (hurd-hurdkit), built on Hurdkit's glibc, with
 ;; MORE-PATCHES, files, applied last.
@@ -725,7 +726,7 @@ toolchain, together with its target inputs."
         (patches
          (append
           (remove (lambda (patch)
-                    (member (basename patch) %older-headers-patches))
+                    (member (basename patch) %older-toolchain-patches))
                   (origin-patches (package-source hurd-hurdkit)))
           more-patches)))))))
 

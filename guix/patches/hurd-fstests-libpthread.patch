@@ -1,0 +1,15 @@
+Link the test programs with libpthread, which is a library of its own in
+glibc up to 2.42.
+diff --git a/fstests/Makefile b/fstests/Makefile
+--- a/fstests/Makefile
++++ b/fstests/Makefile
+@@ -25,6 +25,9 @@ extra = fdtests opendisk
+ SRCS = $(filter-out %User.c %Server.c, $(notdir $(wildcard $(srcdir)/*.c)))
+ targets = $(filter-out $(extra), $(SRCS:.c=))
+ 
++# Several of them use threads.
++LDLIBS = -lpthread
++
+ include ../Makeconf
+ 
+ $(SRCS:.c=): %: %.o

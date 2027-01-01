@@ -85,8 +85,9 @@
 ;; source to the older rumpkernel and GNU Mach headers that goonix builds
 ;; it against, and give proc and ext2fs MIG client stubs for the RPCs
 ;; task_max_priority and vm_page_read_if_present, which goonix's
-;; gnumach-headers do not declare; goonix's own libports patch still
-;; applies.
+;; gnumach-headers do not declare, and link the test programs with
+;; libpthread, which goonix's older glibc has as a library of its own;
+;; goonix's own libports patch still applies.
 (define-public hurd-hurdkit
   (package
     (inherit hurd)
@@ -107,7 +108,8 @@
                      '("hurd-rumpdisk-compat.patch"
                        "hurd-bpf-opcodes.patch"
                        "hurd-task-max-priority.patch"
-                       "hurd-vm-page-read-if-present.patch"))))))
+                       "hurd-vm-page-read-if-present.patch"
+                       "hurd-fstests-libpthread.patch"))))))
     (native-inputs
      (modify-inputs (package-native-inputs hurd)
        (replace "dde-sources" dde-sources-hurdkit)))

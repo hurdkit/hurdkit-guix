@@ -40,11 +40,12 @@
 
 (define %fork-url-base "https://github.com/77787777778777/")
 
-(define (%older-headers-patch? patch)
+(define (%older-toolchain-patch? patch)
   (member (basename patch)
           '("hurd-bpf-opcodes.patch"
             "hurd-task-max-priority.patch"
-            "hurd-vm-page-read-if-present.patch")))
+            "hurd-vm-page-read-if-present.patch"
+            "hurd-fstests-libpthread.patch")))
 
 ;; The packages below have the names of the pinned ones, and which version is
 ;; the higher one depends on the commits' digits.  Hide them, so that a name,
@@ -101,8 +102,8 @@
 (define %newer-rpc-patches
   '("hurd-default-pager-room.patch"))
 
-;; Built on the toolchain's pinned Hurd and Mach headers, so the three patches
-;; of hurd-hurdkit for goonix's older Mach headers stay left out.
+;; Built on the toolchain's pinned Hurd and Mach headers and glibc, so the
+;; patches of hurd-hurdkit for goonix's older ones stay left out.
 (define-public hurd-hurdkit/open-requests
   (let ((ver (git-version "0.9" "2" %hurd-open-requests-commit)))
     (hurdkit-built-with
@@ -121,7 +122,7 @@
           (sha256 (base32 %hurd-open-requests-hash))
           (patches
            (append
-            (remove %older-headers-patch?
+            (remove %older-toolchain-patch?
                     (origin-patches (package-source hurd-hurdkit)))
             (map (lambda (name) (local-file (hurdkit-patch name)))
                  %newer-rpc-patches)
