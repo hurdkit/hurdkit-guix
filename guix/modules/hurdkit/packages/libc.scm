@@ -13,6 +13,7 @@
   #:use-module (gnu packages)
   #:use-module (gnu packages base)
   #:use-module (gnu packages cross-base)
+  #:use-module (gnu packages elf)
   #:use-module (gnu packages hurd)
   #:use-module (guix build-system)
   #:use-module (guix git-download)
@@ -527,11 +528,32 @@
                        #:name "glibc-hurdkit-cross"))
 
 (define gcc-hurdkit-cross
-  (package
-    (inherit (cross-gcc %hurd-triplet
-                        #:xbinutils %xbinutils
-                        #:libc glibc-hurdkit-cross))
-    (name "gcc-hurdkit-cross")))
+  (let ((base (cross-gcc %hurd-triplet
+                         #:xbinutils %xbinutils
+                         #:libc glibc-hurdkit-cross)))
+    (package
+      (inherit base)
+      (name "gcc-hurdkit-cross")
+      (arguments
+       (substitute-keyword-arguments (package-arguments base)
+         ((#:phases phases)
+          #~(modify-phases #$phases
+              ;; libstdc++ needs libgcc_s, which is beside it in TARGET/lib.
+              ;; Its RUNPATH has lib instead, where a native compiler puts
+              ;; the two.  Programs which g++ links find libgcc_s themselves;
+              ;; those which GHC links with gcc do not start.
+              (add-after 'install 'find-libgcc_s-from-libstdc++
+                (lambda* (#:key outputs #:allow-other-keys)
+                  (let* ((lib (string-append (assoc-ref outputs "lib") "/"
+                                             #$%hurd-triplet "/lib"))
+                         (files (find-files
+                                 lib "^libstdc\\+\\+\\.so\\.[0-9]+\\.[0-9.]+$")))
+                    (when (null? files)
+                      (error "no libstdc++ in" lib))
+                    (for-each (lambda (file)
+                                (invoke #+(file-append patchelf "/bin/patchelf")
+                                        "--add-rpath" lib file))
+                              files)))))))))))
 
 ;;;
 ;;; Building target packages with that toolchain.
