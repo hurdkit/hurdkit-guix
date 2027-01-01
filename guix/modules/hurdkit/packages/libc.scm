@@ -158,7 +158,8 @@
 ;; Those of guix/patches.
 (define %glibc-hurdkit-local-patches
   (list "glibc-2.44-versioned-locpath.patch"
-        "glibc-hurd-no-clock-selection.patch"))
+        "glibc-hurd-no-clock-selection.patch"
+        "glibc-hurd-clock_t-children.patch"))
 
 ;; The source for the Hurd, and for Linux where localedef is to run: locale
 ;; data for a libc is compiled by the localedef of the same version.
