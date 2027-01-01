@@ -5,6 +5,7 @@
    the clock with a lock held, and then stops all capabilities.  If another
    thread is stopping them already, it waits on a condition variable until that
    is over.  The runtime in this program calls the functions below for that.
+   It reads the clock at the beginning of a mark as well.
 
    With RC_HOLD_START=MILLISECONDS that thread begins to run later.  */
 
@@ -19,6 +20,7 @@
 #include <unistd.h>
 
 static int after_clock, before_wait;    /* milliseconds */
+static int reading = 2;                 /* of the clock, in a mark */
 static atomic_int armed, held, busy;
 static _Thread_local int collector, counting, reads, hold;
 
@@ -53,8 +55,7 @@ int clock_gettime(clockid_t clock, struct timespec *t)
     if (!next)
         next = (int (*)(clockid_t, struct timespec *))
             dlsym(RTLD_NEXT, "clock_gettime");
-    /* The first time in a mark is at its beginning.  */
-    if (counting && !held && clock == CLOCK_MONOTONIC && ++reads == 2)
+    if (counting && !held && clock == CLOCK_MONOTONIC && ++reads == reading)
         hold = 1;
     return next(clock, t);
 }
@@ -104,6 +105,13 @@ void rc_hold_collector(int clock_ms, int wait_ms)
     before_wait = wait_ms;
     alarm(20);
     armed = 1;
+}
+
+/* The same, at the beginning of a mark.  */
+void rc_hold_mark(int ms)
+{
+    reading = 1;
+    rc_hold_collector(ms, 0);
 }
 
 /* Is the collector's thread held?  Wait for it, but not for long.  */

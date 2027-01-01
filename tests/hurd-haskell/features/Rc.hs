@@ -27,6 +27,8 @@ module Rc
   , awaitStatus
   , settled
   , runSelf
+  , lastWords
+  , withoutChildren
   , forget
   ) where
 
@@ -34,14 +36,15 @@ import Control.Concurrent
 import Control.Exception
 import Control.Monad
 import Data.IORef
-import Data.List (find, foldl')
+import Data.List (find, foldl', partition, (\\))
 import Data.Maybe (isNothing)
 import GHC.Conc
 import System.Environment
 import System.Exit
 import System.IO
 import System.Posix.Files (removeLink)
-import System.Posix.Process (exitImmediately)
+import System.Posix.IO (fdWrite, stdOutput)
+import System.Posix.Process (exitImmediately, getProcessID)
 import System.Process
 import System.Timeout
 
@@ -184,6 +187,28 @@ runSelf args rts = do
     (unwords (args ++ rts) ++ ": " ++ show code ++ " "
      ++ unwords (take 5 (lines err ++ lines out)))
   pure out
+
+-- | In a child of forkProcess: say that it has begun, and last that it ends.
+-- That stays in the buffer of stdout, which the end of the runtime flushes.
+lastWords :: IO () -> IO ()
+lastWords act = do
+  me <- show <$> getProcessID
+  _ <- fdWrite stdOutput ("begun " ++ me ++ "\n")
+  hSetBuffering stdout (BlockBuffering Nothing)
+  act
+  putStrLn ("ends " ++ me)
+
+-- | What a program wrote besides its children, all of which have to have come
+-- to their last words.
+withoutChildren :: String -> IO String
+withoutChildren out = do
+  let (kids, own) = partition ((== 2) . length . words) (lines out)
+      those word = [ pid | [what, pid] <- map words kids, what == word ]
+      lost = those "begun" \\ those "ends"
+  require (null lost)
+    (show (length lost) ++ " of " ++ show (length (those "begun"))
+     ++ " children did not come to their last words: " ++ unwords (take 9 lost))
+  pure (unlines own)
 
 -- | Remove a file a child is about to write, if it is there.
 forget :: FilePath -> IO ()

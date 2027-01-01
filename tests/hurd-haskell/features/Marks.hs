@@ -14,12 +14,16 @@
 --   mark-fork   children of forkProcess, which do not have that thread, collect
 --               a value of the old generation, and end
 --   mark-pause  a C function pauses the runtime while two threads collect
+--   mark-last   the program begins to end during a mark, which is given up then,
+--               while another thread waits to fork: a child that comes to be
+--               then has to be able to collect
 --
 -- With "mutant" the thread is held for longer than the program may take, the
--- children keep the value, or the runtime is not resumed.
+-- children keep the value or leave early, or the runtime is not resumed.
 module Main (main) where
 
 import Control.Concurrent
+import Control.Exception
 import Control.Monad
 import Data.IORef
 import qualified Data.Map.Strict as M
@@ -34,6 +38,7 @@ import System.Posix.Signals
 import System.Timeout
 
 foreign import ccall unsafe "rc_hold_collector" holdCollector :: CInt -> CInt -> IO ()
+foreign import ccall unsafe "rc_hold_mark" holdMark :: CInt -> IO ()
 foreign import ccall safe "rc_collector_held" collectorHeld :: IO CInt
 foreign import ccall unsafe "rc_keep_capability" keepCapability :: CInt -> IO ()
 foreign import ccall safe "rc_capability_kept" capabilityKept :: IO CInt
@@ -65,7 +70,7 @@ end args = case map read args of
     cell <- newIORef (M.fromList [ (k, k) | k <- [1 .. 20000 :: Int] ])
     threadDelay 50000
     holdCollector (fromInteger clock) (fromInteger wait)
-    untilHeld (100 :: Int)
+    untilHeld 100
     when (keep > 0) $ do
       (here, _) <- myThreadId >>= threadCapability
       _ <- forkOn (here + 1) (keepCapability (fromInteger keep))
@@ -74,13 +79,14 @@ end args = case map read args of
     m <- readIORef cell
     print (M.foldl' (+) 0 m)
   _ -> exitFailure
-  where
-    -- A collection begins no mark while another one is in progress.
-    untilHeld 0 = putStrLn "the collector's thread did not come" >> exitFailure
-    untilHeld n = do
-      performMajorGC
-      came <- collectorHeld
-      when (came == 0) $ untilHeld (n - 1)
+
+-- | A collection begins no mark while another one is in progress.
+untilHeld :: Int -> IO ()
+untilHeld 0 = putStrLn "the collector's thread did not come" >> exitFailure
+untilHeld n = do
+  performMajorGC
+  came <- collectorHeld
+  when (came == 0) $ untilHeld (n - 1)
 
 ends :: [Int] -> Ctx -> IO String
 ends times ctx = do
@@ -142,6 +148,35 @@ paused ctx = do
   same "sum" "200010000\n" out
   pure "pauses=300"
 
+-- | The mark takes long enough for the program to begin to end.  Then either
+-- that or the fork gets the capabilities first.
+late :: [String] -> IO ()
+late args = do
+  _ <- scheduleAlarm 20
+  replicateM_ 3 (performMajorGC >> threadDelay 2000)
+  holdMark 100
+  untilHeld 100
+  _ <- forkIO (void (forkProcess child) `catch` tooLate)
+  threadDelay 20000
+  putStrLn "end"
+  where
+    child = lastWords $ do
+      _ <- scheduleAlarm 20
+      when (args == ["leave"]) $ exitImmediately ExitSuccess
+      replicateM_ 10 (performMajorGC >> threadDelay 2000)
+    tooLate :: IOException -> IO ()
+    tooLate _ = pure ()
+
+lates :: Ctx -> IO String
+lates ctx = do
+  let rounds = 20 :: Int
+  forM_ [1 .. rounds] $ \n -> do
+    at ctx ("waiting for the end of program " ++ show n)
+    out <- runSelf ["late", if mutant ctx then "leave" else "collect"]
+             ["--nonmoving-gc", "-N4"]
+    withoutChildren out >>= same "output" "end\n"
+  pure ("programs=" ++ show rounds)
+
 main :: IO ()
 main = runChecks
   [ Check "mark-start" 60 started
@@ -149,5 +184,7 @@ main = runChecks
   , Check "mark-sync" 60 (ends [400, 900, 800])
   , Check "mark-fork" 120 forked
   , Check "mark-pause" 60 paused
+  , Check "mark-last" 120 lates
   ]
-  [ ("start", start), ("end", end), ("forks", forks), ("pauses", pauses) ]
+  [ ("start", start), ("end", end), ("forks", forks), ("pauses", pauses)
+  , ("late", late) ]
