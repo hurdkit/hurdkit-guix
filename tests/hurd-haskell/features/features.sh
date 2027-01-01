@@ -39,6 +39,7 @@ Marks|mark-sync||mutant|
 Marks|mark-fork||mutant|
 Marks|mark-pause||mutant|
 Marks|mark-last||mutant|
+Marks|mark-copy||mutant|
 Stops|end-caps||mutant|
 Stops|end-fork||mutant|
 Stops|end-pause||mutant|

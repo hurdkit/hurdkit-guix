@@ -17,9 +17,13 @@
 --   mark-last   the program begins to end during a mark, which is given up then,
 --               while another thread waits to fork: a child that comes to be
 --               then has to be able to collect
+--   mark-copy   each thread of the collector begins with a reference to the same
+--               bound thread, so that several of them copy it at the same time.
+--               It ends right after that, and the collections go on
 --
 -- With "mutant" the thread is held for longer than the program may take, the
--- children keep the value or leave early, or the runtime is not resumed.
+-- children keep the value or leave early, the runtime is not resumed, or one of
+-- the references is missing.
 module Main (main) where
 
 import Control.Concurrent
@@ -28,6 +32,7 @@ import Control.Monad
 import Data.IORef
 import qualified Data.Map.Strict as M
 import Foreign.C
+import GHC.Conc.Sync (labelThread)
 import Rc
 import System.Environment
 import System.Exit
@@ -177,6 +182,50 @@ lates ctx = do
     withoutChildren out >>= same "output" "end\n"
   pure ("programs=" ++ show rounds)
 
+-- | Each reference is in the old generation and was written on a capability of
+-- its own.  The label is younger than the thread: an old object that points to a
+-- younger one is looked at again in the next collection.
+copies :: [String] -> IO ()
+copies args = do
+  _ <- scheduleAlarm 50
+  cell <- newIORef (M.fromList [ (k, k) | k <- [1 .. 20000 :: Int] ])
+  me <- myThreadId
+  caps <- getNumCapabilities
+  refs <- replicateM caps (newIORef me)
+  replicateM_ 2 performMajorGC
+  writers <- forM (zip [0 ..] refs) $ \(cap, ref) -> do
+    get <- newEmptyMVar
+    put <- newEmptyMVar
+    _ <- forkOn cap (forever (takeMVar get >>= writeIORef ref >> putMVar put ()))
+    pure (get, put)
+  let used = if args == ["some"] then drop 1 writers else writers
+  forM_ [1 .. 200 :: Int] $ \n -> do
+    done <- newEmptyMVar
+    _ <- forkOS $ do
+      self <- myThreadId
+      forM_ used $ \(get, _) -> putMVar get self
+      forM_ used $ \(_, put) -> takeMVar put
+      held <- mapM readIORef refs
+      performMinorGC
+      labelThread self ("thread " ++ show n)
+      performMajorGC
+      putMVar done (all (== self) held)
+    ok <- takeMVar done
+    unless ok $ putStrLn "a reference has another thread" >> exitFailure
+    threadDelay 2000
+    performMajorGC
+    threadDelay 2000
+  m <- readIORef cell
+  print (M.foldl' (+) 0 m)
+
+copied :: Ctx -> IO String
+copied ctx = do
+  at ctx "waiting for the end of the program"
+  out <- runSelf ["copies", if mutant ctx then "some" else "all"]
+           ["--nonmoving-gc", "-N4"]
+  same "sum" "200010000\n" out
+  pure "threads=200"
+
 main :: IO ()
 main = runChecks
   [ Check "mark-start" 60 started
@@ -185,6 +234,7 @@ main = runChecks
   , Check "mark-fork" 120 forked
   , Check "mark-pause" 60 paused
   , Check "mark-last" 120 lates
+  , Check "mark-copy" 60 copied
   ]
   [ ("start", start), ("end", end), ("forks", forks), ("pauses", pauses)
-  , ("late", late) ]
+  , ("late", late), ("copies", copies) ]
