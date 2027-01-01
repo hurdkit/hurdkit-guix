@@ -1,5 +1,5 @@
 # hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
-# Licensed GPL-3.0-or-later, like GHC itself.
+# Licensed GPL-3.0-or-later like the rest of hurdkit-guix.
 # yield: every waiting loop and spin lock of the runtime ends in yieldThread
 # (rts/posix/OSThreads.c).  The Hurd's sched_yield() hands the processor to the
 # best other runnable thread only, so two waiters of better priority than the

@@ -1,5 +1,5 @@
 # hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
-# Licensed GPL-3.0-or-later, like GHC itself.
+# Licensed GPL-3.0-or-later like the rest of hurdkit-guix.
 # osMem: name madvise only where the C library has it
 # (rts/posix/OSMem.c).  glibc on the Hurd has a stub (__stub_madvise in
 # <gnu/stubs.h>) which fails with ENOSYS: the runtime reported "unable to
