@@ -50,6 +50,9 @@
         (local-file (hurdkit-patch "ghc-rts-nonmoving-start.patch"))
         (local-file (hurdkit-patch "ghc-rts-nonmoving-block.patch"))
         (local-file (hurdkit-patch "ghc-rts-nonmoving-fork.patch"))
+        ;; hurdkit-guix's own: the same collector does not follow the invalid
+        ;; copy of a thread that has ended.
+        (local-file (hurdkit-patch "ghc-rts-nonmoving-copies.patch"))
         ;; hurdkit-guix's own: a program ends while another thread stops all
         ;; capabilities, or the ticker does to flush the event log, and a child
         ;; of forkProcess does not wait for a thread that only its parent has.
