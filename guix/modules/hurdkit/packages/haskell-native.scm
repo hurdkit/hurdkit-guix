@@ -187,12 +187,21 @@ it.")))
           ;; which the target prefix keeps it from recognising: ghci would
           ;; not be interactive, and runhaskell and ghci would name programs
           ;; that do not exist.  Write the bodies a native build gets.
+          ;; A program prints the name it was started by, and a native build
+          ;; starts it under its own name: name-the-programs makes those
+          ;; links beside the target-prefixed programs, and the wrappers
+          ;; here start the links, so ghc, ghci, ghc-pkg, runghc and
+          ;; runhaskell say what they say on Linux.
           (add-after 'configure 'write-wrappers
             (lambda _
               (define (versioned name)
                 (string-append #$%hurd-triplet "-" name "-9.10.2"))
-              (define ghc
-                (string-append "\"$exedir/" (versioned "ghc") "\""))
+              (define (own name)
+                (string-append "\"$exedir/" name "-9.10.2\""))
+              ;; runghc and runhaskell start the compiler by the link a native
+              ;; build has beside it, not by its versioned name.
+              (define compiler "\"$exedir/ghc\"")
+              (define ghc (own "ghc"))
               (define (wrapper name body)
                 (let ((file (string-append "wrappers/" (versioned name))))
                   (unless (file-exists? file)
@@ -205,14 +214,12 @@ it.")))
                        (string-append ghc " -B\"$libdir\" --interactive"))
               (wrapper "ghc-pkg"
                        (string-append
-                        "\"$exedir/" (versioned "ghc-pkg") "\""
+                        (own "ghc-pkg")
                         " --global-package-db \"$libdir/package.conf.d\""))
               (for-each
                (lambda (name)
                  (wrapper name
-                          (string-append
-                           "\"$exedir/" (versioned "runghc") "\""
-                           " -f " ghc)))
+                          (string-append (own name) " -f " compiler)))
                '("runghc" "runhaskell"))))
           (delete 'build)
           (replace 'install
@@ -251,6 +258,75 @@ it.")))
                               (string-append out "/bin/" program)))))
                '("ghc" "ghci" "ghc-pkg" "runghc" "runhaskell" "hsc2hs"
                  "hpc" "hp2ps"))))
+          ;; A program says its own name in its messages and in its help,
+          ;; and takes it from the name it was started by: on Linux
+          ;; "ghc-pkg-9.10.2: unrecognized option" and "Usage:
+          ;; hsc2hs-ghc-9.10.2 [OPTIONS]", while here the target prefix is
+          ;; in it.  A native build has each program beside the
+          ;; target-prefixed one under the name it starts (runhaskell is a
+          ;; link to runghc there too), so make those links and let the
+          ;; wrappers start them.
+          (add-after 'install 'name-the-programs
+            (lambda* (#:key outputs #:allow-other-keys)
+              (use-modules (ice-9 rdelim))
+              (define out (assoc-ref outputs "out"))
+              (define exedir
+                (string-append out "/lib/x86_64-pc-gnu-ghc-9.10.2/bin"))
+              ;; (the name a native build starts . the program built here).
+              ;; hpc is here because it says its name in a runtime error
+              ;; ("hpc: can not find MODULE in ./.hpc", tests/hpc), not only
+              ;; in its option errors, which are hard-coded.
+              (define programs
+                '(("ghc-9.10.2"       . "x86_64-pc-gnu-ghc-9.10.2")
+                  ("ghc-pkg-9.10.2"   . "x86_64-pc-gnu-ghc-pkg-9.10.2")
+                  ("runghc-9.10.2"    . "x86_64-pc-gnu-runghc-9.10.2")
+                  ("runhaskell-9.10.2" . "x86_64-pc-gnu-runghc-9.10.2")
+                  ("hsc2hs-ghc-9.10.2" . "x86_64-pc-gnu-hsc2hs-ghc-9.10.2")
+                  ("hpc-ghc-9.10.2"   . "x86_64-pc-gnu-hpc-ghc-9.10.2")
+                  ("hp2ps-ghc-9.10.2" . "x86_64-pc-gnu-hp2ps-ghc-9.10.2")))
+              (define wrappers
+                (find-files (string-append out "/bin")
+                            (lambda (file stat)
+                              (eq? 'regular (stat:type stat)))))
+              (define (mentions? file text)
+                "Does FILE have a line which contains TEXT?"
+                (call-with-input-file file
+                  (lambda (port)
+                    (let loop ((line (read-line port)))
+                      (cond ((eof-object? line) #f)
+                            ((string-contains line text) #t)
+                            (else (loop (read-line port))))))))
+              (for-each
+               (lambda (program)
+                 (let ((own (car program))
+                       (built (cdr program)))
+                   (unless (file-exists? (string-append exedir "/" built))
+                     (error "no such program" built))
+                   (unless (file-exists? (string-append exedir "/" own))
+                     (symlink built (string-append exedir "/" own)))
+                   ;; A wrapper which started the target-prefixed program
+                   ;; starts the link now.
+                   (for-each
+                    (lambda (wrapper)
+                      (substitute* wrapper
+                        (((string-append "\"([^\"]*/)" built "\"")
+                          all directory)
+                         (string-append "\"" directory own "\""))))
+                    wrappers)
+                   ;; No wrapper starts it under the target-prefixed name.
+                   (for-each
+                    (lambda (wrapper)
+                      (when (mentions? wrapper (string-append built "\""))
+                        (error "a wrapper still names the prefixed program"
+                               wrapper built)))
+                    wrappers)))
+               programs)
+              ;; The name a native build's own programs are started by, so a
+              ;; program which runs the compiler says "ghc" and not the
+              ;; target-prefixed name.
+              (unless (file-exists? (string-append exedir "/ghc"))
+                (symlink "x86_64-pc-gnu-ghc-9.10.2"
+                         (string-append exedir "/ghc")))))
           ;; The compiler starts its external interpreter as ghc-iserv,
           ;; ghc-iserv-prof or ghc-iserv-dyn beside its libraries, whatever
           ;; prefix its own programs have.
