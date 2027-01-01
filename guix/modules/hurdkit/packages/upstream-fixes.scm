@@ -14,9 +14,9 @@
   #:use-module (guix packages)
   #:use-module (hurdkit packages libc)
   #:use-module (hurdkit utils)
+  #:use-module (srfi srfi-1)
   #:export (hurd-hurdkit/upstream-fixes
             with-glibc-upstream-fixes
-            hurd-upstream-fixes-patches
             glibc-upstream-fixes-patches))
 
 (define %hurd-fixes
@@ -70,15 +70,11 @@
     ;; servers of sockets got a flag that is glibc's to handle
     "glibc-upstream-hurd-msg-nosignal.patch"))
 
-(define (hurd-upstream-fixes-patches)
-  "Files of patches of (hurdkit packages upstream-fixes) for the Hurd, as
-file-like objects, to append to a source's own patches."
-  (map (lambda (name) (local-file (hurdkit-patch name))) %hurd-fixes))
-
-(define (glibc-upstream-fixes-patches)
-  "Files of patches of (hurdkit packages upstream-fixes) for glibc, as
-file-like objects, to append to a source's own patches."
-  (map (lambda (name) (local-file (hurdkit-patch name))) %glibc-fixes))
+(define* (glibc-upstream-fixes-patches #:key (except '()))
+  "Files of the patches for glibc, as file-like objects, to append to a
+source's own patches.  EXCEPT names those which the source has already."
+  (map (lambda (name) (local-file (hurdkit-patch name)))
+       (lset-difference string=? %glibc-fixes except)))
 
 (define hurd-hurdkit/upstream-fixes
   (hurd-hurdkit/hk-libc-with (map hurdkit-patch %hurd-fixes)))
@@ -91,9 +87,7 @@ file-like objects, to append to a source's own patches."
        (origin
          (inherit source)
          (patches (append (origin-patches source)
-                          (map (lambda (name)
-                                 (local-file (hurdkit-patch name)))
-                               %glibc-fixes))))))
+                          (glibc-upstream-fixes-patches))))))
     (replacement #f)))
 
 ;; An operating system passes its transformation every file-like object, not

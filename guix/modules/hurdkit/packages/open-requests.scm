@@ -69,6 +69,13 @@
          (file-name (git-file-name "gnumach-hurdkit-smp" ver))
          (sha256 (base32 %gnumach-open-requests-hash)))))))
 
+;; The branch stands on Hurdkit's present one, which has these of upstream's
+;; fixes already.
+(define %glibc-fixes-in-branch
+  '("glibc-upstream-realloc-mmap-copy.patch"
+    "glibc-upstream-regexec-regs-double-free.patch"
+    "glibc-upstream-x86-64-tanh-aliases.patch"))
+
 ;; glibc arrives by a graft (with-open-requests) so what was linked against the
 ;; pinned library keeps its store path, including gcc-hurdkit-cross and GHC.  A
 ;; graft does not reach code linked statically, so the Hurd's boot servers and
@@ -88,7 +95,8 @@
        (sha256 (base32 %glibc-open-requests-hash))
        (patches
         (append (origin-patches (package-source glibc-hurdkit))
-                (glibc-upstream-fixes-patches)))))
+                (glibc-upstream-fixes-patches
+                 #:except %glibc-fixes-in-branch)))))
     (replacement #f)))
 
 (define gcc-hurdkit-cross/open-requests
@@ -102,6 +110,9 @@
 ;; patches of hurd-hurdkit for goonix's older ones stay left out.  The Hurd
 ;; makes its stubs for Hurdkit's own kernel calls itself.  Their list comes
 ;; from the GNU Mach of the branch, as the pinned headers do not have it yet.
+;; Hurdkit's present branch, on which this one stands, has all the fixes that
+;; (hurdkit packages upstream-fixes) brings to the pinned Hurd.  It links two
+;; drivers into rumpnet which our rump libraries do not have yet.
 (define-public hurd-hurdkit/open-requests
   (let ((ver (git-version "0.9" "2" %hurd-open-requests-commit)))
     (hurdkit-built-with
@@ -122,7 +133,8 @@
            (append
             (remove %older-toolchain-patch?
                     (origin-patches (package-source hurd-hurdkit)))
-            (hurd-upstream-fixes-patches)))))
+            (list (local-file
+                   (hurdkit-patch "hurd-rumpnet-drivers.patch")))))))
        (arguments
         (substitute-keyword-arguments (package-arguments hurd-hurdkit)
           ((#:phases phases #~%standard-phases)
