@@ -83,9 +83,8 @@
                             #$%placeholder
                             #$%libraries)))))
             ;; hadrian's default flavour, the one a GHC on Linux is built
-            ;; with: profiling and dynamic libraries, dynamic programs.  Not
-            ;; ghc-for-hurd's "+profiled_ghc": hadrian counts stage 1
-            ;; programs as profiled then, and refuses profiled and dynamic.
+            ;; with: profiling and dynamic libraries, and unlike those of
+            ;; ghc-for-hurd, dynamic programs.
             (replace 'build
               (lambda* (#:key (parallel-build? #f) (make-flags '())
                         #:allow-other-keys)
