@@ -23,19 +23,19 @@
 ;;; together: unpack `git archive COMMIT` into an empty directory and run
 ;;; `guix hash -S nar -x DIR`.  Upstream's fixes come from (hurdkit packages
 ;;; upstream-fixes); one whose commit is already in a pin is left out there.
-(define %gnumach-open-requests-commit "48024995aa46bdec6621081f3fcbfb9e69fa83f1")
+(define %gnumach-open-requests-commit "d76c3f45f76e837035dfe97a1a1e090d4c024b34")
 (define %gnumach-open-requests-hash
-  "11mrjqb8jf834lyj8mw0l56xpxy7gczcb3zjhiy8xy816piamfah")
+  "0vwg3i85afj9npppxk1ig52rwvjry8yvjfkw9alclf8s11lsasnx")
 
-(define %hurd-open-requests-commit "7d9e9cbd0521386c8fb4371e6a238b4186bb0b27")
+(define %hurd-open-requests-commit "793f1627da1f6da27440b9afbb631cf50ac1b4c2")
 (define %hurd-open-requests-hash
-  "0a3rif8x2yjmjsa8riq5hy7mpvlmf8jlg50i8hc07a9bcgvnql5i")
+  "02g33gqwxm2wjl7sbfvybd1f35fk0vfqcxa8mzpskzrz95s5s54d")
 
-(define %glibc-open-requests-commit "7509a71417af7e2c637fc513d71360fc7135b0d4")
+(define %glibc-open-requests-commit "494f8f16618668aaa91a4a56c1f4dc0af776ba08")
 (define %glibc-open-requests-hash
-  "04ya858kkip934b49y4xzv82fgryyna9c14g21r6p8ki35r3hjgw")
+  "1yi1nk9mvlhd737q522i0j6niak8hgxvyi7kbzv36d0mmjh8wpcd")
 
-(define %virtio-open-requests-commit "67f2765d4b3771b0994e297a1ba07b75da71554b")
+(define %virtio-open-requests-commit "59d1058197cc1d531f0641c6b67a8faf95a0bef9")
 (define %virtio-open-requests-hash
   "0q7xp173jfshq6gyp6b1sfxxq9nzdmfs4ada4ynk7mqn33fs9mpv")
 
