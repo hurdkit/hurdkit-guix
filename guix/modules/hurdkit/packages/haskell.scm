@@ -439,29 +439,23 @@
             ;; for the target; hpc/haddock/iserv/runGhc are excluded
             ;; from stage1Packages when cross-compiling.
             ;;
-            ;; Flavour: "quick+no_dynamic_ghc", NOT "quick-cross".
-            ;; QuickCross.hs adds -fllvm for not-stage0 libraries and
-            ;; for stage1 ghc itself; with no LLVM in the inputs the
-            ;; stage1 compiler panics ("Failed to lookup LLVM data
-            ;; layout, Target: x86_64-unknown-gnu") on the first
-            ;; library.  The native code generator supports x86_64
-            ;; whatever the OS, and it is the backend Debian's
-            ;; hurd-amd64 ghc uses.  Quick.hs differs from
-            ;; QuickCross.hs only in the name, the -fllvm args (and
-            ;; the stage1 -O0 that rides with them), and
-            ;; dynamicGhcPrograms; the +no_dynamic_ghc transformer in
-            ;; the flavour string (there is no --flavour-args option)
-            ;; restores quick-cross's dynamicGhcPrograms = False.
-            ;; No LLVM input is added to work around this.
-            ;; +profiled_ghc adds the profiling way for the target's
-            ;; libraries and run-time systems; the profiled compiler it
-            ;; also asks for starts at stage 2, which a cross build does
-            ;; not build.
+            ;; Flavour: hadrian's default one, which a GHC on Linux is
+            ;; built with as well, so that the libraries for the target get
+            ;; the same optimization and the same cost centres.  "quick"
+            ;; compiles them with -O instead of -O2 and has no profiling
+            ;; way.  "+profiled_ghc" adds that way, but gives every function
+            ;; which a library exports a cost centre of its own, and these
+            ;; turn up in the profile and the call stacks of every program.
+            ;; "quick-cross" adds -fllvm; the native code generator supports
+            ;; x86_64 whatever the OS, and it is the backend Debian's
+            ;; hurd-amd64 ghc uses.
+            ;; +no_dynamic_ghc: the programs of a cross compiler are for the
+            ;; build machine, and need no dynamic libraries there.
             (replace 'build
               (lambda* (#:key (parallel-build? #f) (make-flags '())
                        #:allow-other-keys)
                 (apply invoke "_build/bin/hadrian"
-                       `("--flavour=quick+no_dynamic_ghc+profiled_ghc"
+                       `("--flavour=default+no_dynamic_ghc"
                          ,@(if parallel-build?
                              (list (string-append
                                     "-j" (number->string
