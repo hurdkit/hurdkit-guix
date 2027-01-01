@@ -11,8 +11,8 @@
 ;; Both come from the "hurdkit" branch of Hurdkit's copy of the project.
 ;; Guix needs fixed commits and hashes: these two are pins of this module
 ;; alone, moved forward by hand (commit and base32 hash together).
-(define %gnumach-hurdkit-commit "8736b77ed4f63128fe75076cb36bb028d0cfb51b")
-(define %hurd-hurdkit-commit "7c9dfbce60a3d8a8d7f8b33e9a1510264a4f5194")
+(define %gnumach-hurdkit-commit "196f6605852908f169beb002908144463ad48b68")
+(define %hurd-hurdkit-commit "bcfe21ba90b0cfd010040182659efa37e3f4bc37")
 
 ;; The DDE sources come from the "dde" branch of the Hurd incubator:
 ;; libddekit, which the Hurd builds, and the Linux glue that netdde
@@ -38,7 +38,7 @@
              (commit %gnumach-hurdkit-commit)))
        (file-name (git-file-name "gnumach-hurdkit" version))
        (sha256
-        (base32 "0c9vjydk7c2as6v3d7w0c1aimy2s08f00msbhcv3wazxzbsc0vki"))
+        (base32 "1hy33vkxbqja5hsns5fjy87jgj28lpxpg2bclcr045jl4xxnn38v"))
        ;; This branch already has the upstream i386_set_ldt ACC_CALL_GATE
        ;; fix (4859d6ef), which Guix also applies as a patch; drop that one
        ;; backport only and keep the other inherited patches.
@@ -85,8 +85,9 @@
 ;; source to the older rumpkernel and GNU Mach headers that goonix builds
 ;; it against, and give proc and ext2fs MIG client stubs for the RPCs
 ;; task_max_priority and vm_page_read_if_present, which goonix's
-;; gnumach-headers do not declare; goonix's own libports patch still
-;; applies.
+;; gnumach-headers do not declare, and link the test programs with
+;; libpthread, which goonix's older glibc has as a library of its own;
+;; goonix's own libports patch still applies.
 (define-public hurd-hurdkit
   (package
     (inherit hurd)
@@ -100,14 +101,15 @@
              (commit %hurd-hurdkit-commit)))
        (file-name (git-file-name "hurd-hurdkit" version))
        (sha256
-        (base32 "117rp579pycvvcpzpmydsa0sj2svil0bfq7xnd96xn1gy51y4x13"))
+        (base32 "0fvb5bfy15428xq05l2nj2wiyrq5540v2h316g7jhrwwld7r10fs"))
        (patches
         (append (search-patches "hurd-refcounts-assert.patch")
                 (map hurdkit-patch
                      '("hurd-rumpdisk-compat.patch"
                        "hurd-bpf-opcodes.patch"
                        "hurd-task-max-priority.patch"
-                       "hurd-vm-page-read-if-present.patch"))))))
+                       "hurd-vm-page-read-if-present.patch"
+                       "hurd-fstests-libpthread.patch"))))))
     (native-inputs
      (modify-inputs (package-native-inputs hurd)
        (replace "dde-sources" dde-sources-hurdkit)))
