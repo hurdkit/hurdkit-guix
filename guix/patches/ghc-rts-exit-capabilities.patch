@@ -1,0 +1,251 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed BSD-3-Clause, like GHC itself.
+# A program could stand forever at its end while another thread was in
+# setNumCapabilities (), forkProcess () or rts_pause ().  Each of these stops
+# all capabilities: it takes one after the other, and keeps them.  At the end of
+# the program shutdownCapabilities () did the same, without asking whether
+# another thread was at it, so each of the two could have a capability that the
+# other one waited for.  Now it asks for all of them as the others do, looks
+# whether anything is left to run, and if so lets go of them for a while.
+# A thread which calls setNumCapabilities () again and again would go on
+# meanwhile, and each call starts threads of the I/O manager that nothing
+# collects any more.  So that does nothing once the program is ending.
+# GHC's development version has the same code.
+--- a/rts/Capability.c
++++ b/rts/Capability.c
+@@ -1144,125 +1144,129 @@ tryGrabCapability (Capability *cap, Task
+  * that wakes up will return to its caller.  Runnable threads are
+  * killed.
+  *
++ * The caller holds the capability.  This returns whether everything on it has
++ * come to an end.  If not, the caller has to let go of it for a while.
++ *
+  * ------------------------------------------------------------------------- */
+ 
+-static void
+-shutdownCapability (Capability *cap USED_IF_THREADS,
+-                    Task *task USED_IF_THREADS,
+-                    bool safe USED_IF_THREADS)
+-{
+ #if defined(THREADED_RTS)
+-    uint32_t i;
++static bool
++shutdownCapability (Capability *cap, bool safe)
++{
++    bool finished = true;
++
++    ACQUIRE_LOCK(&cap->lock);
++
++    if (cap->spare_workers) {
++        // Look for workers that have died without removing
++        // themselves from the list; this could happen if the OS
++        // summarily killed the thread, for example.  This
++        // actually happens on Windows when the system is
++        // terminating the program, and the RTS is running in a
++        // DLL.
++        Task *t, *prev;
++        prev = NULL;
++        for (t = cap->spare_workers; t != NULL; t = t->next) {
++            if (!osThreadIsAlive(t->id)) {
++                debugTrace(DEBUG_sched,
++                           "worker thread %p has died unexpectedly", (void *)(size_t)t->id);
++                cap->n_spare_workers--;
++                if (!prev) {
++                    cap->spare_workers = t->next;
++                } else {
++                    prev->next = t->next;
++                }
++                prev = t;
++            }
++        }
++    }
++
++    if (!emptyRunQueue(cap) || cap->spare_workers) {
++        debugTrace(DEBUG_sched,
++                   "runnable threads or workers still alive");
++        finished = false;
++    }
++
++    // If "safe", then busy-wait for any threads currently doing
++    // foreign calls.  If we're about to unload this DLL, for
++    // example, we need to be sure that there are no OS threads
++    // that will try to return to code that has been unloaded.
++    // We can be a bit more relaxed when this is a standalone
++    // program that is about to terminate, and let safe=false.
++    if (cap->suspended_ccalls && safe) {
++        debugTrace(DEBUG_sched,
++                   "thread(s) are involved in foreign calls");
++        finished = false;
++    }
+ 
+-    task->cap = cap;
++    RELEASE_LOCK(&cap->lock);
++    return finished;
++}
++#endif
++
++void
++shutdownCapabilities(Task *task USED_IF_THREADS, bool safe USED_IF_THREADS)
++{
++#if defined(THREADED_RTS)
++    uint32_t i, attempt;
++    bool finished = false;
+ 
+     // Loop indefinitely until all the workers have exited and there
+     // are no Haskell threads left.  We used to bail out after 50
+     // iterations of this loop, but that occasionally left a worker
+     // running which caused problems later (the closeMutex() below
+     // isn't safe, for one thing).
++    //
++    // Ask for all the capabilities at once, in the way of everybody else who
++    // needs them all (see requestSync()).  Another thread may be stopping them
++    // just now, in setNumCapabilities(), forkProcess() or rts_pause().  It keeps
++    // those it has while it waits for the others.  If we did the same here,
++    // neither of us might ever get them all.
+ 
+-    for (i = 0; /* i < 50 */; i++) {
++    for (attempt = 0; !finished; attempt++) {
+         ASSERT(getSchedState() == SCHED_SHUTTING_DOWN);
++        ASSERT(task->incall->tso == NULL);
+ 
+         debugTrace(DEBUG_sched,
+-                   "shutting down capability %d, attempt %d", cap->no, i);
+-        ACQUIRE_LOCK(&cap->lock);
+-        if (cap->running_task) {
+-            RELEASE_LOCK(&cap->lock);
+-            debugTrace(DEBUG_sched, "not owner, yielding");
+-            yieldThread();
+-            continue;
+-        }
+-        cap->running_task = task;
++                   "shutting down all capabilities, attempt %d", attempt);
++        stopAllCapabilities(NULL, task);
+ 
+-        if (cap->spare_workers) {
+-            // Look for workers that have died without removing
+-            // themselves from the list; this could happen if the OS
+-            // summarily killed the thread, for example.  This
+-            // actually happens on Windows when the system is
+-            // terminating the program, and the RTS is running in a
+-            // DLL.
+-            Task *t, *prev;
+-            prev = NULL;
+-            for (t = cap->spare_workers; t != NULL; t = t->next) {
+-                if (!osThreadIsAlive(t->id)) {
+-                    debugTrace(DEBUG_sched,
+-                               "worker thread %p has died unexpectedly", (void *)(size_t)t->id);
+-                    cap->n_spare_workers--;
+-                    if (!prev) {
+-                        cap->spare_workers = t->next;
+-                    } else {
+-                        prev->next = t->next;
+-                    }
+-                    prev = t;
+-                }
++        finished = true;
++        for (i=0; i < getNumCapabilities(); i++) {
++            if (!shutdownCapability(getCapability(i), safe)) {
++                finished = false;
+             }
+         }
+ 
+-        if (!emptyRunQueue(cap) || cap->spare_workers) {
+-            debugTrace(DEBUG_sched,
+-                       "runnable threads or workers still alive, yielding");
+-            releaseCapability_(cap,false); // this will wake up a worker
+-            RELEASE_LOCK(&cap->lock);
+-            yieldThread();
+-            continue;
+-        }
+-
+-        // If "safe", then busy-wait for any threads currently doing
+-        // foreign calls.  If we're about to unload this DLL, for
+-        // example, we need to be sure that there are no OS threads
+-        // that will try to return to code that has been unloaded.
+-        // We can be a bit more relaxed when this is a standalone
+-        // program that is about to terminate, and let safe=false.
+-        if (cap->suspended_ccalls && safe) {
+-            debugTrace(DEBUG_sched,
+-                       "thread(s) are involved in foreign calls, yielding");
+-            cap->running_task = NULL;
+-            RELEASE_LOCK(&cap->lock);
+-            // The IO manager thread might have been slow to start up,
+-            // so the first attempt to kill it might not have
+-            // succeeded.  Just in case, try again - the kill message
+-            // will only be sent once.
+-            //
+-            // To reproduce this deadlock: run ffi002(threaded1)
+-            // repeatedly on a loaded machine.
+-            //
+-            // FIXME: stopIOManager is not a per-capability action. It shuts
+-            // down the I/O subsystem for all capabilities, but here we call
+-            // it once per cap, so this is accidentally quadratic, but mainly
+-            // it is confusing. Replace this with a per-capability stop, and
+-            // perhaps make it synchronous so it works the first time and we
+-            // don't have to come back and try again here.
+-            //
+-            stopIOManager();
++        if (!finished) {
++            // this will wake up a worker of each
++            releaseAllCapabilities(getNumCapabilities(), NULL, task);
++
++            if (safe) {
++                // The IO manager thread might have been slow to start up,
++                // so the first attempt to kill it might not have
++                // succeeded.  Just in case, try again - the kill message
++                // will only be sent once.
++                //
++                // To reproduce this deadlock: run ffi002(threaded1)
++                // repeatedly on a loaded machine.
++                stopIOManager();
++            }
+             yieldThread();
+-            continue;
+         }
++    }
++    // we now have all the Capabilities, their run queues and spare workers
++    // lists are all empty.
+ 
+-        traceSparkCounters(cap);
+-        RELEASE_LOCK(&cap->lock);
+-        break;
++    for (i=0; i < getNumCapabilities(); i++) {
++        traceSparkCounters(getCapability(i));
+     }
+-    // we now have the Capability, its run queue and spare workers
+-    // list are both empty.
+ 
+     // ToDo: we can't drop this mutex, because there might still be
+     // threads performing foreign calls that will eventually try to
+     // return via resumeThread() and attempt to grab cap->lock.
+     // closeMutex(&cap->lock);
+-#endif
+-}
+ 
+-void
+-shutdownCapabilities(Task *task, bool safe)
+-{
+-    uint32_t i;
+-    for (i=0; i < getNumCapabilities(); i++) {
+-        ASSERT(task->incall->tso == NULL);
+-        shutdownCapability(getCapability(i), task, safe);
+-    }
+-#if defined(THREADED_RTS)
+     ASSERT(checkSparkCountInvariant());
+ #endif
+ }
+--- a/rts/Schedule.c
++++ b/rts/Schedule.c
+@@ -2293,7 +2293,11 @@ setNumCapabilities (uint32_t new_n_capab
+     Capability *old_capabilities = NULL;
+     uint32_t old_n_capabilities = n_capabilities;
+ 
+-    if (new_n_capabilities == enabled_capabilities) {
++    if (getSchedState() == SCHED_SHUTTING_DOWN) {
++        // The program is ending, see shutdownCapabilities(). The I/O manager
++        // would start threads again, and nothing would collect them.
++        return;
++    } else if (new_n_capabilities == enabled_capabilities) {
+         return;
+     } else if (new_n_capabilities <= 0) {
+         errorBelch("setNumCapabilities: Capability count must be positive");

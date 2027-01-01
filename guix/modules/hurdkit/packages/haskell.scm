@@ -49,7 +49,13 @@
         (local-file (hurdkit-patch "ghc-rts-nonmoving-exit.patch"))
         (local-file (hurdkit-patch "ghc-rts-nonmoving-start.patch"))
         (local-file (hurdkit-patch "ghc-rts-nonmoving-block.patch"))
-        (local-file (hurdkit-patch "ghc-rts-nonmoving-fork.patch"))))
+        (local-file (hurdkit-patch "ghc-rts-nonmoving-fork.patch"))
+        ;; hurdkit-guix's own: a program ends while another thread stops all
+        ;; capabilities, or the ticker does to flush the event log, and a child
+        ;; of forkProcess does not wait for a thread that only its parent has.
+        (local-file (hurdkit-patch "ghc-rts-exit-capabilities.patch"))
+        (local-file (hurdkit-patch "ghc-rts-fork-child.patch"))
+        (local-file (hurdkit-patch "ghc-rts-exit-flush.patch"))))
 
 ;; Debian's three hurd-amd64 patches for GHC 9.10 (origin headers in the
 ;; patch files): getExecutablePath on gnu_HOST_OS, the "gnu" OS encoding,
