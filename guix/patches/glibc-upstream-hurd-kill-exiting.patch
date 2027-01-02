@@ -1,0 +1,77 @@
+From e0ab9d981eb81335cbc509eefbd209d1ef03570d Mon Sep 17 00:00:00 2001
+From: ajrojas <ajrojas.lab@gmail.com>
+Date: Tue, 1 Dec 2026 12:24:40 -0300
+Subject: [PATCH] hurd: Do not fail kill (SIGKILL) on an exiting process [BZ
+ #35083]
+Upstream-commit: e0ab9d981eb81335cbc509eefbd209d1ef03570d (https://sourceware.org/git/glibc.git), written with fewer
+ changed lines, so that it applies with and without our change of the same loop
+
+On the Hurd, kill (pid, SIGKILL) on a process that is already on its
+way out can fail with EINVAL, where Linux just returns 0.  proc still
+hands out the task port at that point, but GNU Mach has started
+tearing the task down, so task_terminate says KERN_INVALID_ARGUMENT
+(or KERN_FAILURE a bit earlier).
+
+When that happens, keep our send right to the task and ask proc again.
+If we get the same task back, it's the one that is dying and there's
+nothing left to do.  If we get a different one, the process has execed,
+so we terminate the new task.  No port at all means it's a zombie by
+now.  Just retrying isn't enough, because on a single CPU the loop can
+keep spinning on the same dying task for a long time.
+
+This is where guix-daemon's "killing process N: Invalid argument" comes
+from, see https://codeberg.org/guix/guix/issues/8638.
+
+Signed-off-by: ajrojas <ajrojas.lab@gmail.com>
+Message-ID: <20261201152440.1041816-1-ajrojas.lab@gmail.com>
+---
+diff --git a/sysdeps/mach/hurd/kill.c b/sysdeps/mach/hurd/kill.c
+--- a/sysdeps/mach/hurd/kill.c
++++ b/sysdeps/mach/hurd/kill.c
+@@ -49,4 +49,6 @@
+   void kill_pid (pid_t pid) /* Kill one PID.  */
+     {
++      task_t dying = MACH_PORT_NULL;
++
+       /* SIGKILL is not delivered as a normal signal.
+ 	 Sending SIGKILL to a process means to terminate its task.  */
+@@ -57,5 +59,9 @@
+ 	   send the RPC, we get MACH_SEND_INVALID_DEST; if it dies
+ 	   after we send the RPC request but before it is serviced, we
+-	   get MIG_SERVER_DIED.  */
++	   get MIG_SERVER_DIED.  If the task is already being
++	   terminated, we get KERN_FAILURE or KERN_INVALID_ARGUMENT.
++	   Then we keep our send right to it, so that proc gives us
++	   the same name again if the process is still on that task,
++	   in which case it is going away and we are done.  */
+ 	do
+ 	  {
+@@ -65,9 +71,18 @@
+ 	    if (!err && refport != MACH_PORT_NULL)
+ 	      {
+-		err = __task_terminate (refport);
+-		__mach_port_deallocate (__mach_task_self (), refport);
++		err = refport == dying ? 0 : __task_terminate (refport);
++		if (err == KERN_FAILURE || err == KERN_INVALID_ARGUMENT)
++		  {
++		    if (dying != MACH_PORT_NULL)
++		      __mach_port_deallocate (__mach_task_self (), dying);
++		    dying = refport;
++		  }
++		else
++		  __mach_port_deallocate (__mach_task_self (), refport);
+ 	      }
+ 	  } while (err == MACH_SEND_INVALID_DEST
+-		   || err == MIG_SERVER_DIED);
++		   || err == MIG_SERVER_DIED
++		   || err == KERN_FAILURE
++		   || err == KERN_INVALID_ARGUMENT);
+       else
+ 	{
+@@ -120,4 +135,6 @@
+ 				  kill_port (msgport, refport));
+ 	}
++      if (dying != MACH_PORT_NULL)
++	__mach_port_deallocate (__mach_task_self (), dying);
+       if (! err)
+ 	delivered = 1;

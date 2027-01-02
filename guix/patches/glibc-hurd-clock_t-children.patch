@@ -1,0 +1,15 @@
+glibc-2.37-hurd-clock_t_centiseconds.patch makes times count in hundredths of a
+second, but not for the children: their times come from proc, through a function
+of its own, where glibc is built with that call.
+
+--- a/sysdeps/mach/hurd/times.c
++++ b/sysdeps/mach/hurd/times.c
+@@ -35,7 +35,7 @@
+ #ifdef HAVE_HURD_PROC_GETCHILDREN_RUSAGE
+ static inline clock_t
+ clock_from_timeval (const struct timeval *t) {
+-  return t->tv_sec * 1000000 + t->tv_usec;
++  return t->tv_sec * 100 + t->tv_usec / 10000;
+ }
+ #endif
+ 

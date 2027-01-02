@@ -1,0 +1,99 @@
+From b72fcafcc9d307790bd24ebba65f52994ca5598e Mon Sep 17 00:00:00 2001
+From: Samuel Thibault <samuel.thibault@ens-lyon.org>
+Date: Sat, 10 Oct 2026 23:07:40 +0200
+Subject: [PATCH] hurd: Do not pass MSG_NOSIGNAL to socket translators
+Upstream-commit: b72fcafcc9d307790bd24ebba65f52994ca5598e (https://sourceware.org/git/glibc.git)
+
+glibc is responsible for turning EPIPE into SIGPIPE, so do not pass it
+to the translator which will either not know it (and return EINVAL), or
+not know what to do about it.
+---
+ sysdeps/mach/hurd/recv.c     | 2 +-
+ sysdeps/mach/hurd/recvfrom.c | 2 +-
+ sysdeps/mach/hurd/recvmsg.c  | 2 +-
+ sysdeps/mach/hurd/send.c     | 2 +-
+ sysdeps/mach/hurd/sendmsg.c  | 2 +-
+ sysdeps/mach/hurd/sendto.c   | 2 +-
+ 6 files changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/sysdeps/mach/hurd/recv.c b/sysdeps/mach/hurd/recv.c
+index 7ff76c638f82f8c77e3b478e749af593190ff976..acfdb5c53482e63e297a8b6d7724d8cd26be3403 100644
+--- a/sysdeps/mach/hurd/recv.c
++++ b/sysdeps/mach/hurd/recv.c
+@@ -41,7 +41,7 @@ __recv (int fd, void *buf, size_t n, int flags)
+ 
+   cancel_oldtype = LIBC_CANCEL_ASYNC();
+   err = HURD_DPORT_USE_CANCEL (fd, __socket_recv (port, &addrport,
+-						  flags, &bufp, &nread,
++						  flags & ~MSG_NOSIGNAL, &bufp, &nread,
+ 						  &ports, &nports,
+ 						  &cdata, &clen,
+ 						  &flags,
+diff --git a/sysdeps/mach/hurd/recvfrom.c b/sysdeps/mach/hurd/recvfrom.c
+index c9b39d76e4fc997090cbdd96c3eb8c8cb961327c..4fd47028a2f7419fc720404962da0ccfb6db9d0f 100644
+--- a/sysdeps/mach/hurd/recvfrom.c
++++ b/sysdeps/mach/hurd/recvfrom.c
+@@ -44,7 +44,7 @@ __recvfrom (int fd, void *buf, size_t n, int flags, __SOCKADDR_ARG addrarg,
+ 
+   cancel_oldtype = LIBC_CANCEL_ASYNC();
+   err = HURD_DPORT_USE_CANCEL (fd, __socket_recv (port, &addrport,
+-						  flags, &bufp, &nread,
++						  flags & ~MSG_NOSIGNAL, &bufp, &nread,
+ 						  &ports, &nports,
+ 						  &cdata, &clen,
+ 						  &flags,
+diff --git a/sysdeps/mach/hurd/recvmsg.c b/sysdeps/mach/hurd/recvmsg.c
+index e71961cbe7288f4cbd5c9a19d6b105dc89a1052c..1dc412009569642989f807004e90126f3566ab79 100644
+--- a/sysdeps/mach/hurd/recvmsg.c
++++ b/sysdeps/mach/hurd/recvmsg.c
+@@ -87,7 +87,7 @@ __libc_recvmsg (int fd, struct msghdr *message, int flags)
+   buf = data;
+   cancel_oldtype = LIBC_CANCEL_ASYNC();
+   err = HURD_DPORT_USE_CANCEL (fd, __socket_recv (port, &aport,
+-						  flags, &data, &len,
++						  flags & ~MSG_NOSIGNAL, &data, &len,
+ 						  &ports, &nports,
+ 						  &cdata, &clen,
+ 						  &message->msg_flags, amount));
+diff --git a/sysdeps/mach/hurd/send.c b/sysdeps/mach/hurd/send.c
+index 508e163d817d2b89b65742827070279d38a7729d..ca54f160d8e1fdf976ca9fb01b39d32945194f94 100644
+--- a/sysdeps/mach/hurd/send.c
++++ b/sysdeps/mach/hurd/send.c
+@@ -32,7 +32,7 @@ __send (int fd, const void *buf, size_t n, int flags)
+ 
+   cancel_oldtype = LIBC_CANCEL_ASYNC();
+   err = HURD_DPORT_USE_CANCEL (fd, __socket_send (port, MACH_PORT_NULL,
+-						  flags, buf, n,
++						  flags & ~MSG_NOSIGNAL, buf, n,
+ 						  NULL, MACH_MSG_TYPE_COPY_SEND, 0,
+ 						  NULL, 0, &wrote));
+   LIBC_CANCEL_RESET (cancel_oldtype);
+diff --git a/sysdeps/mach/hurd/sendmsg.c b/sysdeps/mach/hurd/sendmsg.c
+index b0fc5e2371b8be9edcece3d884677b6f26cb9224..1a4675a50f91b776c53373967afef62a17d432a9 100644
+--- a/sysdeps/mach/hurd/sendmsg.c
++++ b/sysdeps/mach/hurd/sendmsg.c
+@@ -184,7 +184,7 @@ __libc_sendmsg (int fd, const struct msghdr *message, int flags)
+ 			      /* Send the data.  */
+ 			      int cancel_oldtype = LIBC_CANCEL_ASYNC();
+ 			      err = __socket_send (port, aport,
+-						   flags, data.ptr, len,
++						   flags & ~MSG_NOSIGNAL, data.ptr, len,
+ 						   ports,
+ 						   MACH_MSG_TYPE_COPY_SEND,
+ 						   nports,
+diff --git a/sysdeps/mach/hurd/sendto.c b/sysdeps/mach/hurd/sendto.c
+index 965111cdd262eab3c8fc9f81c32dec861f06c0b9..b7cb62a60aae28a3b1178bf4c35bd0a644eb23f3 100644
+--- a/sysdeps/mach/hurd/sendto.c
++++ b/sysdeps/mach/hurd/sendto.c
+@@ -85,7 +85,7 @@ __sendto (int fd,
+ 			      /* Send the data.  */
+ 			      int cancel_oldtype = LIBC_CANCEL_ASYNC();
+ 			      err = __socket_send (port, aport,
+-						   flags, buf, n,
++						   flags & ~MSG_NOSIGNAL, buf, n,
+ 						   NULL,
+ 						   MACH_MSG_TYPE_COPY_SEND, 0,
+ 						   NULL, 0, &wrote);
+-- 
+2.55.0
+
