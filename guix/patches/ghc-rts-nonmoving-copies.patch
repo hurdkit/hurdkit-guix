@@ -1,0 +1,82 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed BSD-3-Clause, like GHC itself.
+# A program with --nonmoving-gc could crash when a bound thread had ended.
+# When two threads of the parallel collector copy an object at the same time, one
+# copy is invalid.  Nothing points to it, but the non-moving collector marks it,
+# and scavenges it in the next collection if it was on the mutable list.  The
+# invalid copy of a bound thread still has its InCall, which is a pointer out of
+# the heap, and by then to memory that was freed or belongs to another thread.
+# An invalid copy of a weak pointer does no harm, but the debug runtime stopped
+# at it.
+# GHC's development version has the same code.
+--- a/rts/sm/NonMovingMark.c
++++ b/rts/sm/NonMovingMark.c
+@@ -40,7 +40,6 @@ static void trace_PAP_payload (MarkQueue
+                                StgClosure *fun,
+                                StgClosure **payload,
+                                StgWord size);
+-static bool is_nonmoving_weak(StgWeak *weak) USED_IF_DEBUG;
+ 
+ // How many Array# entries to add to the mark queue at once?
+ #define MARK_ARRAY_CHUNK_LENGTH 128
+@@ -1043,9 +1042,9 @@ trace_tso (MarkQueue *queue, StgTSO *tso
+ {
+     // TODO: Clear dirty if contains only old gen objects
+ 
+-    if (tso->bound != NULL) {
+-        markQueuePushClosure_(queue, (StgClosure *) tso->bound->tso);
+-    }
++    // There is no need to follow tso->bound: the InCall only points back to
++    // this thread. Nor is it safe: the thread may finish while we look, and
++    // then the InCall belongs to another thread, or is freed.
+ 
+     markQueuePushClosure_(queue, (StgClosure *) tso->blocked_exceptions);
+     markQueuePushClosure_(queue, (StgClosure *) tso->bq);
+@@ -1558,7 +1557,8 @@ mark_closure (MarkQueue *queue, const St
+     }
+ 
+     case WEAK:
+-        ASSERT(is_nonmoving_weak((StgWeak*) p));
++        // This can be an invalid copy, which is on none of our lists: see
++        // scavengeTSO().
+         // fallthrough
+     gen_obj:
+     case CONSTR:
+@@ -1980,19 +1980,6 @@ void nonmovingMarkWeakPtrList (struct Ma
+     }
+ }
+ 
+-// Determine whether a weak pointer object is on one of the nonmoving
+-// collector's weak pointer lists. Used for sanity checking.
+-static bool is_nonmoving_weak(StgWeak *weak)
+-{
+-    for (StgWeak *w = nonmoving_old_weak_ptr_list; w != NULL; w = w->link) {
+-        if (w == weak) return true;
+-    }
+-    for (StgWeak *w = nonmoving_weak_ptr_list; w != NULL; w = w->link) {
+-        if (w == weak) return true;
+-    }
+-    return false;
+-}
+-
+ // Non-moving heap variant of `tidyWeakList`
+ bool nonmovingTidyWeaks (struct MarkQueue_ *queue)
+ {
+--- a/rts/sm/Scav.c
++++ b/rts/sm/Scav.c
+@@ -118,6 +118,15 @@ scavengeTSO (StgTSO *tso)
+         // Evac.c:copy_tag()).  Calling evacuate() on this pointer
+         // will ensure that we update it to point to the correct copy.
+         evacuate((StgClosure **)&tso->bound->tso);
++
++        // An invalid copy can outlive this collection: the nonmoving collector
++        // marks everything that is evacuated into its heap, and scavenges what
++        // is on the mutable list again. When the thread finishes, only the
++        // correct copy forgets the InCall (see scheduleHandleThreadFinished()),
++        // which may then belong to another thread, or be freed.
++        if (tso->bound->tso != tso) {
++            tso->bound = NULL;
++        }
+     }
+ 
+     saved_eager = gct->eager_promotion;

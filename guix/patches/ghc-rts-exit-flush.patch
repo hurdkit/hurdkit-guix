@@ -1,0 +1,89 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed BSD-3-Clause, like GHC itself.
+# A program with +RTS -l --eventlog-flush-interval could stand forever at its
+# end.  The ticker flushes the event log, and stops all capabilities for that.
+# If it began after the end of the program had taken them for good, it waited
+# for them, and hs_exit () for the ticker.  Now a flush in progress is over
+# before that, and no other one begins.
+# GHC's development version has the same code.  See also GHC issue #27250, for
+# other reasons why the ticker should not do this.
+--- a/rts/Schedule.c
++++ b/rts/Schedule.c
+@@ -2843,6 +2843,11 @@ exitScheduler (bool wait_foreign USED_IF
+     }
+     ASSERT(getSchedState() == SCHED_SHUTTING_DOWN);
+ 
++    // The ticker flushes the event log (see handle_tick()), for which it stops
++    // all capabilities. If it began when we have taken them for good, it would
++    // wait for them forever, and hs_exit() for the ticker.
++    stopTimerFlush();
++
+     // Let a concurrent mark finish before we take the capabilities for good.
+     // It looks at sched_state only once (see nonmovingMark_), and may have done
+     // so before we changed it. Then it stops all capabilities, and would wait
+--- a/rts/Timer.c
++++ b/rts/Timer.c
+@@ -46,6 +46,12 @@ static int ticks_to_ctxt_switch = 0;
+ /* ticks left before next next forced eventlog flush */
+ static int ticks_to_eventlog_flush = 0;
+ 
++#if defined(THREADED_RTS)
++/* held by the ticker during a forced eventlog flush */
++static Mutex timer_flush_mutex;
++static bool timer_flush_allowed;
++#endif
++
+ 
+ /*
+  Note [GC During Idle Time]
+@@ -124,7 +130,15 @@ handle_tick(int unused STG_UNUSED)
+       ticks_to_eventlog_flush--;
+       if (ticks_to_eventlog_flush <= 0) {
+           ticks_to_eventlog_flush = RtsFlags.TraceFlags.eventlogFlushTicks;
++#if defined(THREADED_RTS)
++          ACQUIRE_LOCK(&timer_flush_mutex);
++          if (timer_flush_allowed) {
++              flushEventLog(NULL);
++          }
++          RELEASE_LOCK(&timer_flush_mutex);
++#else
+           flushEventLog(NULL);
++#endif
+       }
+   }
+ 
+@@ -179,6 +193,10 @@ handle_tick(int unused STG_UNUSED)
+ void
+ initTimer(void)
+ {
++#if defined(THREADED_RTS)
++    initMutex(&timer_flush_mutex);
++    timer_flush_allowed = true;
++#endif
+ #if defined(HAVE_PREEMPTION)
+     initProfTimer();
+     if (RtsFlags.MiscFlags.tickInterval != 0) {
+@@ -221,3 +239,16 @@ exitTimer (bool wait)
+     }
+ #endif
+ }
++
++/* Wait for a forced eventlog flush in progress, and begin no other one. The
++ * caller may not hold a capability.
++ */
++void
++stopTimerFlush (void)
++{
++#if defined(THREADED_RTS)
++    ACQUIRE_LOCK(&timer_flush_mutex);
++    timer_flush_allowed = false;
++    RELEASE_LOCK(&timer_flush_mutex);
++#endif
++}
+--- a/rts/Timer.h
++++ b/rts/Timer.h
+@@ -10,3 +10,4 @@
+ 
+ RTS_PRIVATE void initTimer (void);
+ RTS_PRIVATE void exitTimer (bool wait);
++RTS_PRIVATE void stopTimerFlush (void);

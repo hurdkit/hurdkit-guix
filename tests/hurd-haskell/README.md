@@ -204,6 +204,12 @@ The checks exercise these paths together with their callers.
 * `Bound`, `Children` and `Session` check native thread state, exception and
   signal masks, delivery to children, concurrent waits, exec and process
   groups. A child acknowledges its group and handler before an interrupt.
+* `Marks` holds the thread of the non-moving collector at its start and at two
+  places while the program ends, lets children of `forkProcess` collect and end,
+  and pauses the runtime while other threads collect.
+* `Stops` ends many programs while another thread stops all capabilities: to
+  set their number, to fork, to pause the runtime, or to flush the event log.
+  It also forks children while a C thread pauses the runtime.
 * `Regions` and `Arena` exercise GC accounting, live references, finalizers,
   compact regions, mapped pages, callbacks and allocation limits. The
   thread enumeration check holds its workers at a gate during collection.

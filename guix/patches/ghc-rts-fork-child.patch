@@ -1,0 +1,197 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed BSD-3-Clause, like GHC itself.
+# A child of forkProcess () could stand forever, or lose what it had written.
+# forkProcess () waits until it has all capabilities, and another thread may have
+# got ahead of it meanwhile, which the child does not have:
+# One that wanted to stop all capabilities as well, in rts_pause ().  The child
+# kept its pending sync, which nobody finished.
+# The one that ends the program.  The child kept a scheduler that ran no thread
+# any more.  At its own end hs_exit () took itself for one too many, and did not
+# flush stdout.  If the program was just flushing stdout or stderr, the child had
+# the lock of that handle, and waited for it; now one waits for the other.  And a
+# mark of the non-moving collector was given up halfway, which left a heap that
+# the child could not collect; forkProcess () fails with EAGAIN then.
+# GHC's development version has the same code.
+--- a/rts/RtsStartup.c
++++ b/rts/RtsStartup.c
+@@ -471,7 +471,9 @@ hs_exit_(bool wait_foreign)
+ 
+     rtsConfig.onExitHook();
+ 
++    ACQUIRE_LOCK(&flush_std_handles_mutex);
+     flushStdHandles();
++    RELEASE_LOCK(&flush_std_handles_mutex);
+ 
+     // sanity check
+ #if defined(DEBUG)
+@@ -631,6 +633,18 @@ hs_exit_(bool wait_foreign)
+     exitIpe();
+ }
+ 
++// See Schedule.h.
++void
++resetChildProcessExit(void)
++{
++    // If hs_exit_() has begun in the parent, the one of the child would warn
++    // about one too many, and return before it has flushed stdout.
++    if (hs_init_count == 0) {
++        hs_init_count = 1;
++    }
++    rts_shutdown = false;
++}
++
+ // Flush stdout and stderr.  We do this during shutdown so that it
+ // happens even when the RTS is being used as a library, without a
+ // main (#5594)
+--- a/rts/Schedule.c
++++ b/rts/Schedule.c
+@@ -100,6 +100,7 @@ StgWord sched_state = SCHED_RUNNING;
+  */
+ #if defined(THREADED_RTS)
+ Mutex sched_mutex;
++Mutex flush_std_handles_mutex; // see Schedule.h
+ #endif
+ 
+ #if !defined(mingw32_HOST_OS) && !defined(wasm32_HOST_ARCH)
+@@ -2067,10 +2068,23 @@ forkProcess(HsStablePtr *entry
+ 
+     task = newBoundTask();
+ 
++    // Before we ask for the capabilities: hs_exit_() needs one to flush.
++    ACQUIRE_LOCK(&flush_std_handles_mutex);
++
+ #if defined(THREADED_RTS)
+     // The child does not have the thread of the nonmoving collector, so a
+     // concurrent mark in progress would never finish there.
+     nonmovingBlockConcurrentMark(true);
++
++    // When the program begins to end, a mark in progress is given up halfway.
++    // That leaves a heap to end with, not one to go on with like the child.
++    if (nonmovingMarkGivenUp()) {
++        nonmovingUnblockConcurrentMark();
++        RELEASE_LOCK(&flush_std_handles_mutex);
++        exitMyTask();
++        errno = EAGAIN;
++        return -1;
++    }
+ #endif
+ 
+     cap = NULL;
+@@ -2114,6 +2128,7 @@ forkProcess(HsStablePtr *entry
+ 
+         startTimer(); // #4074
+ 
++        RELEASE_LOCK(&flush_std_handles_mutex);
+         RELEASE_LOCK(&sched_mutex);
+         RELEASE_LOCK(&sm_mutex);
+         RELEASE_LOCK(&stable_ptr_mutex);
+@@ -2141,7 +2156,12 @@ forkProcess(HsStablePtr *entry
+         // the stats too. See #16102.
+         resetChildProcessStats();
+ 
++        // The program may have begun to end before we had all capabilities, but
++        // the child has not.
++        resetChildProcessExit();
++
+ #if defined(THREADED_RTS)
++        initMutex(&flush_std_handles_mutex);
+         initMutex(&sched_mutex);
+         initMutex(&sm_mutex);
+         initMutex(&stable_ptr_mutex);
+@@ -2155,6 +2175,13 @@ forkProcess(HsStablePtr *entry
+         initMutex(&all_tasks_mutex);
+         initMutex(&sync_finished_mutex);
+         initCondition(&sync_finished_cond);
++
++        // Another thread may have been waiting for the capabilities, to stop
++        // them all (see rts_pause()). The child does not have that thread.
++        RELAXED_STORE(&pending_sync, 0);
++
++        // See resetChildProcessExit() above.
++        setSchedState(SCHED_RUNNING);
+ #endif
+ 
+ #if defined(TRACING)
+@@ -2770,6 +2797,7 @@ initScheduler(void)
+    * the scheduler. */
+ #if defined(THREADED_RTS)
+   initMutex(&sched_mutex);
++  initMutex(&flush_std_handles_mutex);
+   initMutex(&sync_finished_mutex);
+   initCondition(&sync_finished_cond);
+ #endif
+--- a/rts/Schedule.h
++++ b/rts/Schedule.h
+@@ -23,6 +23,21 @@ void initScheduler (void);
+ void exitScheduler (bool wait_foreign);
+ void freeScheduler (void);
+ 
++#if defined(THREADED_RTS)
++/* Held by hs_exit_() while it flushes stdout and stderr, and by forkProcess().
++ * Otherwise a child could have the locks of these two without the thread that
++ * gives them back, and wait for them at its own end.
++ */
++extern Mutex flush_std_handles_mutex;
++#endif
++
++/* resetChildProcessExit()
++ *
++ * In the child of forkProcess(): hs_exit() has not been called here, whatever
++ * the parent was doing. Defined in RtsStartup.c.
++ */
++void resetChildProcessExit (void);
++
+ // Place a new thread on the run queue of the current Capability
+ void scheduleThread (Capability *cap, StgTSO *tso);
+ 
+--- a/rts/sm/NonMoving.c
++++ b/rts/sm/NonMoving.c
+@@ -1029,6 +1029,8 @@ enum ConcurrentWorkerState concurrent_wo
+ static bool concurrent_mark_reserved;
+ // How many threads have blocked marks: see nonmovingBlockConcurrentMark().
+ static uint32_t concurrent_mark_blocked;
++// Was a mark given up halfway? See nonmovingMark_().
++static bool concurrent_mark_given_up;
+ bool stop_concurrent_worker;
+ OSThreadId concurrent_worker_thread;
+ 
+@@ -1079,6 +1081,7 @@ static void nonmovingInitConcurrentWorke
+     concurrent_mark_roots = NULL;
+     concurrent_mark_reserved = false;
+     concurrent_mark_blocked = 0;
++    concurrent_mark_given_up = false;
+ 
+     if (createOSThread(&concurrent_worker_thread, "nonmoving-mark",
+                        nonmovingConcurrentMarkWorker, NULL) != 0) {
+@@ -1184,6 +1187,13 @@ void nonmovingUnblockConcurrentMark(void
+     RELEASE_LOCK(&concurrent_coll_lock);
+ }
+ 
++// Has the program begun to end during a mark? Ask when no mark is in progress,
++// see nonmovingBlockConcurrentMark().
++bool nonmovingMarkGivenUp(void)
++{
++    return RELAXED_LOAD(&concurrent_mark_given_up);
++}
++
+ // Append w2 to the end of w1.
+ static void appendWeakList( StgWeak **w1, StgWeak *w2 )
+ {
+@@ -1250,6 +1260,7 @@ concurrent_marking:
+             // nonmoving_old_weak_ptr_list back to nonmoving_weak_ptr_list
+             // such that their C finalizers can be run by hs_exit_.
+             appendWeakList(&nonmoving_weak_ptr_list, nonmoving_old_weak_ptr_list);
++            RELAXED_STORE(&concurrent_mark_given_up, true);
+             goto finish;
+         }
+ 
+--- a/rts/sm/NonMoving.h
++++ b/rts/sm/NonMoving.h
+@@ -162,6 +162,7 @@ void nonmovingCancelMark(void);
+ 
+ bool nonmovingBlockConcurrentMark(bool wait);
+ void nonmovingUnblockConcurrentMark(void);
++bool nonmovingMarkGivenUp(void);
+ 
+ // dead_weaks and resurrected_threads lists are used for two things:
+ //

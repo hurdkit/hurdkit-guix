@@ -1,0 +1,69 @@
+# hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
+# Licensed BSD-3-Clause, like GHC itself.
+# With --nonmoving-gc the child of forkProcess () stood forever at its end.  It
+# has only the thread that called fork (), and so no thread for concurrent
+# marks: nonmovingExit () waited for that one, and the old generation was never
+# collected again.  Start the thread in the child, and fork only while no mark
+# is in progress, as the child could not finish it.
+# This needs ghc-rts-nonmoving-block.patch: forkProcess () blocks marks, and
+# then waits for all capabilities.
+# GHC's development version does not start one either.
+--- a/rts/Schedule.c
++++ b/rts/Schedule.c
+@@ -2067,11 +2067,19 @@ forkProcess(HsStablePtr *entry
+ 
+     task = newBoundTask();
+ 
++#if defined(THREADED_RTS)
++    // The child does not have the thread of the nonmoving collector, so a
++    // concurrent mark in progress would never finish there.
++    nonmovingBlockConcurrentMark(true);
++#endif
++
+     cap = NULL;
+     waitForCapability(&cap, task);
+ 
+ #if defined(THREADED_RTS)
+     stopAllCapabilities(&cap, task);
++    // No mark can begin while we have all capabilities.
++    nonmovingUnblockConcurrentMark();
+ #endif
+ 
+     // no funny business: hold locks while we fork, otherwise if some
+@@ -2224,6 +2232,9 @@ forkProcess(HsStablePtr *entry
+         // the timer again.
+         initTimer();
+ 
++        // Start the thread of the nonmoving collector again, too.
++        nonmovingInitAfterFork();
++
+         // TODO: need to trace various other things in the child
+         // like startup event, capabilities, process info etc
+         traceTaskCreate(task, cap);
+--- a/rts/sm/NonMoving.c
++++ b/rts/sm/NonMoving.c
+@@ -750,6 +750,14 @@ void nonmovingInit(void)
+     nonmovingMarkInit();
+ }
+ 
++// In the child of forkProcess(), which has only the thread that called fork().
++// No mark was in progress then.
++void nonmovingInitAfterFork(void)
++{
++    if (! RtsFlags.GcFlags.useNonmoving) return;
++    nonmovingInitConcurrentWorker();
++}
++
+ void nonmovingExit(void)
+ {
+     if (! RtsFlags.GcFlags.useNonmoving) return;
+--- a/rts/sm/NonMoving.h
++++ b/rts/sm/NonMoving.h
+@@ -152,6 +152,7 @@ extern struct NonmovingHeap nonmovingHea
+ extern memcount nonmoving_segment_live_words;
+ 
+ void nonmovingInit(void);
++void nonmovingInitAfterFork(void);
+ void nonmovingExit(void);
+ bool nonmovingConcurrentMarkIsRunning(void);
+ #if defined(THREADED_RTS)

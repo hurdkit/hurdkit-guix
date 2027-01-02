@@ -1,5 +1,5 @@
 # hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
-# Licensed GPL-3.0-or-later, like GHC itself.
+# Licensed GPL-3.0-or-later like the rest of hurdkit-guix.
 # osMem: on the Hurd commit heap memory with mprotect, not with
 # mmap(MAP_FIXED) (rts/posix/OSMem.c).  glibc's Hurd mmap replaces a
 # mapping in two steps, vm_deallocate and vm_map; a thread which maps

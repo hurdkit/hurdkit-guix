@@ -1,5 +1,5 @@
 # hurdkit-guix patch for GHC 9.10 (written here, not Debian's).
-# Licensed GPL-3.0-or-later, like GHC itself.
+# Licensed GPL-3.0-or-later like the rest of hurdkit-guix.
 # Every program linked for the Hurd got an executable stack (GNU_STACK
 # RWE): an object without .note.GNU-stack makes GNU ld ask for one.  In the
 # installed libraries those were the runtime's NativeAmd64Asm.o and the
